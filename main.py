@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -368,6 +368,14 @@ def start_http(rec):
                 body = f.read_bytes() if f.exists() else b"dashboard missing"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/lightweight-charts.js":
+                f = Path(__file__).resolve().parent / "lightweight-charts.js"
+                body = f.read_bytes() if f.exists() else b""
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript")
+                self.send_header("Cache-Control", "max-age=86400")
                 self.end_headers()
                 self.wfile.write(body)
             elif self.path == "/liquidation.json":

@@ -2,24 +2,29 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>XAU Depth Recorder</title>
+<script src="/lightweight-charts.js"></script>
 <style>
 :root{--bg:#0b0f17;--card:#121a29;--line:#1f2b42;--txt:#e8eef7;--mut:#8fa3bf;--gold:#e8b64c;--bid:#2fbf71;--ask:#e5534b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,sans-serif;padding:14px;max-width:980px;margin:auto}
-h1{font-size:19px;margin:2px 0 2px}h1 span{color:var(--gold)}
+h1{font-size:19px;margin:2px 0}h1 span{color:var(--gold)}
 .sub{color:var(--mut);font-size:13px;margin-bottom:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:640px){.grid{grid-template-columns:1fr}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
-.big{font-size:34px;font-weight:700;letter-spacing:.5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.big{font-size:34px;font-weight:700}
 .row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-variant-numeric:tabular-nums}
 .mut{color:var(--mut)}.bid{color:var(--bid)}.ask{color:var(--ask)}
 .bar{height:8px;border-radius:4px;background:#1a2438;overflow:hidden;display:flex;margin:8px 0}
 .bar i{display:block;height:100%}
-canvas{width:100%;height:260px;display:block;border-radius:8px;background:#0d1422}
 .pill{display:inline-block;padding:2px 9px;border-radius:99px;background:#17301f;color:#7fe3ae;font-size:12px}
 .pill.bad{background:#3a1a18;color:#ff9d97}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td,th{padding:4px 6px;text-align:right}th{color:var(--mut);font-weight:500;font-size:12px}
 td:first-child,th:first-child{text-align:left}
+.chartwrap{position:relative;height:360px}
+.chartwrap canvas.bands{position:absolute;inset:0;pointer-events:none;z-index:0}
+.chartwrap .chart{position:absolute;inset:0;z-index:1}
+button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:3px 10px;cursor:pointer}
+.tf button.on{background:var(--gold);color:#111}
 </style></head><body>
 <h1>XAU/USD <span>Depth Recorder</span></h1>
 <div class="sub">Pepperstone cTrader demo · read-only · <span id="live" class="pill">live</span> <span id="age" class="mut"></span></div>
@@ -41,21 +46,60 @@ td:first-child,th:first-child{text-align:left}
   <div class="row mut"><span>Uptime</span><b id="uptime">—</b></div>
  </div>
 </div>
-<div class="card" style="margin-top:12px">
- <div class="mut" style="margin-bottom:8px">Book heatmap, Bookmap-style — last hour (bright = bigger resting size, dots = mid price, COB = current book)</div>
- <canvas id="heat" width="920" height="340"></canvas>
+<div class="card">
+ <div class="row"><span class="mut">Book heatmap — last hour, 1-min candles (bright band = bigger resting size)</span>
+ <span class="tf"><button onclick="fit('book')">Fit</button></span></div>
+ <div class="chartwrap" id="bookWrap"><canvas class="bands" id="bookBands"></canvas><div class="chart" id="bookChart"></div></div>
 </div>
-<div class="card" style="margin-top:12px">
- <div class="mut" style="margin-bottom:8px">Simulated liquidation heatmap — 120 days (red hot/new, green cold/old, daily candles)</div>
- <canvas id="liq" width="920" height="320"></canvas>
+<div class="card">
+ <div class="row"><span class="mut">Simulated liquidation heatmap — daily candles (red hot/new, green cold/old)</span>
+ <span class="tf"><button onclick="fit('liq')">Fit</button></span></div>
+ <div class="chartwrap" id="liqWrap"><canvas class="bands" id="liqBands"></canvas><div class="chart" id="liqChart"></div></div>
  <div class="row mut"><span id="liqTop"></span><span id="liqGen"></span></div>
 </div>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(x,d=2)=>x?x.toFixed(d):'—';
+const chartOpts=h=>({height:h,layout:{background:{color:'transparent'},textColor:'#8fa3bf'},
+ grid:{vertLines:{color:'rgba(120,150,190,.12)'},horzLines:{color:'rgba(120,150,190,.12)'}},
+ timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#1f2b42'},
+ rightPriceScale:{borderColor:'#1f2b42'},
+ crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
+function mkChart(id){
+ const el=$(id),chart=LightweightCharts.createChart(el,chartOpts(360));
+ const series=chart.addCandlestickSeries({upColor:'#e8eef7',downColor:'#5b6b82',
+  wickUpColor:'#e8eef7',wickDownColor:'#8fa3bf',borderVisible:false});
+ new ResizeObserver(()=>chart.applyOptions({width:el.clientWidth})).observe(el);
+ return {chart,series,el};
+}
+const book=mkChart('bookChart'), liqC=mkChart('liqChart');
+function fit(k){(k==='book'?book:liqC).chart.timeScale().fitContent();}
+
+// ---- book panel ----
+let bookData=null,bookFitted=false;
+function drawBookBands(){
+ const c=$('bookBands'),wrap=$('bookWrap');
+ c.width=wrap.clientWidth;c.height=wrap.clientHeight;
+ const x=c.getContext('2d');x.fillStyle='#0a1626';x.fillRect(0,0,c.width,c.height);
+ if(!bookData)return;
+ const col=s=>s>=1000?'rgba(255,60,40,.95)':s>=500?'rgba(255,140,30,.9)':
+  s>=250?'rgba(240,200,60,.85)':s>=150?'rgba(90,160,220,.8)':'rgba(50,90,150,.75)';
+ const ts=book.chart.timeScale();
+ bookData.forEach(s=>{
+  const px=ts.timeToCoordinate(Math.floor(s.ts/1000));
+  if(px===null)return;
+  s.bids.concat(s.asks).forEach(l=>{
+   const py=book.series.priceToCoordinate(l[0]);
+   if(py===null)return;
+   x.fillStyle=col(l[1]);x.fillRect(px-2,py-2,4,4);
+  });
+ });
+}
+book.chart.timeScale().subscribeVisibleLogicalRangeChange(drawBookBands);
+
 async function tick(){
  try{
-  const r=await fetch('/api/book');const d=await r.json();
+  const d=await (await fetch('/api/book')).json();
   const mid=(d.bid+d.ask)/2;
   $('mid').textContent=fmt(mid);$('bid').textContent=fmt(d.bid);$('ask').textContent=fmt(d.ask);
   $('spread').textContent='$'+fmt(d.ask-d.bid);
@@ -70,93 +114,59 @@ async function tick(){
   for(let i=0;i<5;i++){const b=d.bids[i]||[],a=d.asks[i]||[];
    rows+=`<tr><td class="mut">${i+1}</td><td class="bid">${fmt(b[0])}</td><td>${b[1]||'—'}</td><td class="ask">${fmt(a[0])}</td><td>${a[1]||'—'}</td></tr>`;}
   $('ladder').innerHTML=rows;
-  // bunching: inverse mean distance of levels from mid
-  const dist=(lv)=>lv.length?lv.reduce((s,l)=>s+Math.abs(l[0]-mid),0)/lv.length:1;
+  const dist=lv=>lv.length?lv.reduce((s,l)=>s+Math.abs(l[0]-mid),0)/lv.length:1;
   const bb=1/dist(d.bids),ba=1/dist(d.asks),tot=bb+ba;
   $('bunchBid').style.width=(bb/tot*100)+'%';$('bunchAsk').style.width=(ba/tot*100)+'%';
   $('bunchBidT').textContent='bid '+Math.round(bb/tot*100)+'%';
   $('bunchAskT').textContent='ask '+Math.round(ba/tot*100)+'%';
-  draw(d.recent);
+  // 1-min candles from mid
+  bookData=d.recent;
+  const byMin={};
+  d.recent.forEach(s=>{
+   if(!s.bids.length||!s.asks.length)return;
+   const t=Math.floor(s.ts/60000)*60,m=(s.bids[0][0]+s.asks[0][0])/2;
+   const k=byMin[t]||(byMin[t]={time:t,open:m,high:m,low:m,close:m});
+   k.high=Math.max(k.high,m);k.low=Math.min(k.low,m);k.close=m;
+  });
+  const candles=Object.values(byMin).sort((a,b)=>a.time-b.time);
+  if(candles.length){book.series.setData(candles);
+   if(!bookFitted){book.chart.timeScale().fitContent();bookFitted=true;}}
+  drawBookBands();
  }catch(e){$('live').className='pill bad';$('live').textContent='offline';}
 }
-function draw(recent){
- const c=$('heat'),x=c.getContext('2d');
- const W=c.width,H=c.height,COB=110,PW=W-COB;
- x.fillStyle='#0a1626';x.fillRect(0,0,W,H);
- if(!recent||recent.length<2)return;
- let lo=1e9,hi=-1e9;
- recent.forEach(s=>{s.bids.concat(s.asks).forEach(l=>{lo=Math.min(lo,l[0]);hi=Math.max(hi,l[0]);});});
- const pad=(hi-lo)*0.1||1;lo-=pad;hi+=pad;
- const X=i=>i/(recent.length-1)*PW, Y=p=>H-(p-lo)/(hi-lo)*H;
- const col=size=>size>=1000?'rgba(255,60,40,.95)':size>=500?'rgba(255,140,30,.9)':
-   size>=250?'rgba(240,200,60,.85)':size>=150?'rgba(90,160,220,.8)':'rgba(50,90,150,.75)';
- const bw=Math.max(2,PW/recent.length);
- recent.forEach((s,i)=>{
-  s.bids.concat(s.asks).forEach(l=>{
-   x.fillStyle=col(l[1]);
-   x.fillRect(X(i),Y(l[0])-2,bw,4);
-  });
+
+// ---- liquidation panel ----
+let liqData=null;
+function drawLiqBands(){
+ const c=$('liqBands'),wrap=$('liqWrap');
+ c.width=wrap.clientWidth;c.height=wrap.clientHeight;
+ const x=c.getContext('2d');x.fillStyle='#05080f';x.fillRect(0,0,c.width,c.height);
+ if(!liqData)return;
+ liqData.bins.forEach(b=>{
+  const py=liqC.series.priceToCoordinate(b.p);
+  const py2=liqC.series.priceToCoordinate(b.p+liqData.bin);
+  if(py===null||py2===null)return;
+  const t=Math.min(1,b.age/60);
+  const r=Math.round(229*(1-t)+20*t),g=Math.round(60*(1-t)+200*t),bl=Math.round(50*(1-t)+140*t);
+  x.fillStyle=`rgba(${r},${g},${bl},${0.10+0.70*b.i})`;
+  x.fillRect(c.width*0.30,py2,c.width*0.70,Math.max(1.5,py-py2));
  });
- // price dots (mid), Bookmap trade-dot style
- recent.forEach((s,i)=>{
-  if(i%3)return;
-  const m=(s.bids[0][0]+s.asks[0][0])/2;
-  const up=i>=3&&m>=(recent[i-3].bids[0][0]+recent[i-3].asks[0][0])/2;
-  x.fillStyle=up?'#35e08a':'#ff5347';
-  x.beginPath();x.arc(X(i),Y(m),2.6,0,7);x.fill();
- });
- // COB: current order book bars, right edge
- const last=recent[recent.length-1];
- x.fillStyle='#0d1c31';x.fillRect(PW,0,COB,H);
- x.fillStyle='#8fa3bf';x.font='11px system-ui';x.fillText('COB',PW+6,14);
- const bar=(l,side)=>{
-  const w=10+Math.log10(l[1]/100+1)*55;
-  x.fillStyle=side>0?'rgba(53,224,138,.85)':'rgba(255,83,71,.85)';
-  x.fillRect(PW+4,Y(l[0])-5,w,10);
-  x.fillStyle='#e8eef7';x.font='10px system-ui';
-  x.fillText(l[0].toFixed(2),PW+8+w,Y(l[0])+3);
- };
- last.asks.forEach(l=>bar(l,-1));
- last.bids.forEach(l=>bar(l,1));
- // grid + labels
- x.strokeStyle='rgba(120,150,190,.18)';x.setLineDash([3,5]);
- for(let g=1;g<5;g++){x.beginPath();x.moveTo(0,H*g/5);x.lineTo(PW,H*g/5);x.stroke();}
- x.setLineDash([]);
- x.fillStyle='#8fa3bf';x.font='12px system-ui';
- x.fillText(hi.toFixed(1),6,14);x.fillText(lo.toFixed(1),6,H-6);
 }
-tick();setInterval(tick,1000);
+liqC.chart.timeScale().subscribeVisibleLogicalRangeChange(drawLiqBands);
 async function liq(){
  try{
   const d=await (await fetch('/liquidation.json')).json();
-  const c=$('liq'),x=c.getContext('2d');
-  const days=d.daily, lo=Math.min(...days.map(v=>v.l)), hi=Math.max(...days.map(v=>v.h));
-  const pad=(hi-lo)*0.04, L=lo-pad, H=hi+pad;
-  const Y=p=>c.height-(p-L)/(H-L)*c.height;
-  x.fillStyle='#05080f';x.fillRect(0,0,c.width,c.height);
-  d.bins.forEach(b=>{
-    const t=Math.min(1,b.age/60); // 0 hot -> 1 cold
-    const r=Math.round(229*(1-t)+20*t), g=Math.round(60*(1-t)+200*t), bl=Math.round(50*(1-t)+140*t);
-    x.fillStyle=`rgba(${r},${g},${bl},${0.12+0.75*b.i})`;
-    const y=Y(b.p+d.bin/2), h=Math.max(1.5,(d.bin/(H-L))*c.height);
-    x.fillRect(c.width*0.35,y,c.width*0.65,h);
-  });
-  const cw=Math.max(2,c.width/days.length*0.65);
-  days.forEach((v,i)=>{const px=i/(days.length-1)*c.width,up=v.c>=v.o;
-    x.strokeStyle=up?'#e8eef7':'#8fa3bf';x.lineWidth=1;
-    x.beginPath();x.moveTo(px,Y(v.h));x.lineTo(px,Y(v.l));x.stroke();
-    x.fillStyle=up?'#e8eef7':'#5b6b82';
-    const y1=Y(Math.max(v.o,v.c)),y2=Y(Math.min(v.o,v.c));
-    x.fillRect(px-cw/2,y1,cw,Math.max(1.5,y2-y1));});
-  x.strokeStyle='#e8b64c';x.setLineDash([4,4]);x.beginPath();
-  x.moveTo(0,Y(d.price));x.lineTo(c.width,Y(d.price));x.stroke();x.setLineDash([]);
-  x.fillStyle='#8fa3bf';x.font='12px system-ui';
-  x.fillText(H.toFixed(0),6,14);x.fillText(L.toFixed(0),6,c.height-6);
-  x.fillStyle='#e8b64c';x.fillText(d.price.toFixed(1),c.width-52,Y(d.price)-5);
+  liqData=d;
+  liqC.series.setData(d.daily.map(v=>({time:v.d,open:v.o,high:v.h,low:v.l,close:v.c})));
+  liqC.chart.timeScale().fitContent();
   const near=d.bins.filter(b=>Math.abs(b.p-d.price)<160).sort((a,b)=>b.i-a.i).slice(0,3);
+  near.forEach(b=>liqC.series.createPriceLine({price:b.p,color:'#e8b64c',lineWidth:1,
+   lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,title:'liq'}));
   $('liqTop').textContent='Nearest hot clusters: '+near.map(b=>b.p.toFixed(0)).join(' · ');
   $('liqGen').textContent='model '+d.generated.slice(0,10);
+  drawLiqBands();
  }catch(e){$('liqTop').textContent='liquidation model not loaded';}
 }
-liq();
+tick();setInterval(tick,2000);liq();
+window.addEventListener('resize',()=>{drawBookBands();drawLiqBands();});
 </script></body></html>
