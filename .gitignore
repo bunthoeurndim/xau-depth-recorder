@@ -1,0 +1,4 @@
+.credentials_ctrader
+depth/
+__pycache__/
+*.pyc

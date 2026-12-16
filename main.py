@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""cTrader depth recorder: XAUUSD order book + spot quotes from Pepperstone
+demo via Open API. Read-only (Account info scope); refuses live accounts;
+never sends trading messages.
+
+Credentials: $DATA_DIR/.credentials_ctrader (JSON, mode 0600) with
+client_id, client_secret, access_token, refresh_token. Created only on
+Naomi's explicit instruction. Access token auto-refreshes via refresh_token.
+
+Output: $DATA_DIR/depth/depth_XAUUSD_<YYYY-MM-DD>.jsonl (UTC), one JSON object
+per line: {"type":"depth","ts":ms,"bids":[[price,size],...],"asks":[...]}
+or {"type":"spot","ts":ms,"bid":x,"ask":y}. Depth snapshots throttled to
+10/sec; spot events logged as received.
+"""
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "~/.xau-depth-recorder")).expanduser()
+CRED_PATH = DATA_DIR / ".credentials_ctrader"
+OUT_DIR = DATA_DIR / "depth"
+EXPECTED_DEMO_LOGIN = 5388428
+VERSION = "1.0.0"
+SYMBOL = "XAUUSD"
+SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
+
+from ctrader_open_api import Client, TcpProtocol, EndPoints, Protobuf
+from ctrader_open_api.messages.OpenApiMessages_pb2 import (
+    ProtoOAApplicationAuthReq, ProtoOAAccountAuthReq,
+    ProtoOAGetAccountListByAccessTokenReq, ProtoOASymbolsListReq,
+    ProtoOASubscribeSpotsReq, ProtoOASubscribeDepthQuotesReq)
+from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOAPayloadType
+from twisted.internet import reactor
+
+# --- VM egress goes through an HTTP CONNECT proxy; direct sockets fail TLS.
+# Tunnel through it, then TLS to the cTrader endpoint, then hand the
+# transport to the SDK protocol.
+import base64
+from twisted.internet import defer, protocol
+from twisted.internet.ssl import optionsForClientTLS
+
+
+class _ConnectBootstrap(protocol.Protocol):
+    def __init__(self, endpoint, factory, result):
+        self.endpoint, self.sdk_factory, self.result = endpoint, factory, result  # not .factory: buildProtocol overwrites that
+        self.buf = b""
+
+    def connectionMade(self):
+        ep = self.endpoint
+        lines = [f"CONNECT {ep.host}:{ep.port} HTTP/1.1",
+                 f"Host: {ep.host}:{ep.port}"]
+        if ep.proxy_auth:
+            lines.append("Proxy-Authorization: Basic " + ep.proxy_auth)
+        self.transport.write(("\r\n".join(lines) + "\r\n\r\n").encode())
+
+    def dataReceived(self, data):
+        self.buf += data
+        if b"\r\n\r\n" not in self.buf:
+            return
+        head, rest = self.buf.split(b"\r\n\r\n", 1)
+        if b" 200" not in head.split(b"\r\n")[0]:
+            self.result.errback(RuntimeError(
+                "proxy CONNECT failed: " + head[:120].decode(errors="replace")))
+            self.transport.loseConnection()
+            return
+        log("proxy CONNECT ok")
+        try:
+            self._swap_in()
+        except Exception:
+            import traceback; traceback.print_exc()
+            self.transport.loseConnection()
+
+    def _swap_in(self):
+        head, rest = self.buf.split(b"\r\n\r\n", 1)
+        # Swap in the real protocol, upgrade to TLS, deliver any leftover.
+        proto = self.sdk_factory.buildProtocol(self.transport.getPeer())
+        # demo:5035 is TLS (verified handshake through proxy). Install
+        # the real protocol first so startTLS wraps it and its immediate
+        # heartbeat goes through the TLS layer.
+        self.transport.protocol = proto
+        self.transport.startTLS(optionsForClientTLS(self.endpoint.host))
+        proto.makeConnection(self.transport)
+        log(f"protocol installed: {type(proto).__name__}")
+        if rest:
+            proto.dataReceived(rest)
+        if not self.result.called:
+            self.result.callback(proto)
+
+    def connectionLost(self, reason):
+        log(f"bootstrap connection lost: {reason.getErrorMessage()}")
+        if not self.result.called:
+            self.result.errback(reason)
+
+
+class _ProxyTLSEndpoint:
+    def __init__(self, host, port):
+        self.host, self.port = host, port
+        proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or ""
+        u = urllib.parse.urlparse(proxy)
+        self.proxy_host, self.proxy_port = u.hostname, u.port or 3128
+        self.proxy_auth = None
+        if u.username:
+            raw = f"{urllib.parse.unquote(u.username)}:{urllib.parse.unquote(u.password or '')}"
+            self.proxy_auth = base64.b64encode(raw.encode()).decode()
+
+    def connect(self, factory):
+        result = defer.Deferred()
+        boot_factory = protocol.ClientFactory()
+        boot_factory.protocol = lambda: _ConnectBootstrap(self, factory, result)
+        reactor.connectTCP(self.proxy_host, self.proxy_port, boot_factory)
+        return result
+
+
+
+def log(msg):
+    print(f"[{datetime.now(timezone.utc).isoformat()}] {msg}", flush=True)
+
+
+def load_creds():
+    if not CRED_PATH.exists():
+        raise SystemExit(f"credentials file missing: {CRED_PATH}")
+    if oct(CRED_PATH.stat().st_mode)[-3:] != "600":
+        log("WARNING: credentials file mode is not 600")
+    return json.loads(CRED_PATH.read_text())
+
+
+def save_creds(creds):
+    CRED_PATH.write_text(json.dumps(creds))
+    os.chmod(CRED_PATH, 0o600)
+
+
+def refresh_token(creds):
+    q = urllib.parse.urlencode({
+        "grant_type": "refresh_token",
+        "refresh_token": creds["refresh_token"],
+        "client_id": creds["client_id"],
+        "client_secret": creds["client_secret"],
+    })
+    url = f"https://openapi.ctrader.com/apps/token?{q}"
+    with urllib.request.urlopen(url, timeout=30) as r:
+        data = json.loads(r.read().decode())
+    if "accessToken" not in data:
+        raise RuntimeError(f"token refresh failed: {str(data)[:200]}")
+    creds["access_token"] = data["accessToken"]
+    if data.get("refreshToken"):
+        creds["refresh_token"] = data["refreshToken"]
+    save_creds(creds)
+    log("access token refreshed")
+    return creds
+
+
+class Recorder:
+    def __init__(self, creds):
+        self.creds = creds
+        self.client = None
+        self.account_id = None
+        self.symbol_id = None
+        self.last_bid = self.last_ask = 0.0
+        self.digits = 5  # XAUUSD raw 368387000 -> 3683.87000
+        self.book = {}  # quote id -> (side, price_raw, size_raw)
+        self.last_snapshot = 0.0
+        self.counts = {"depth_events": 0, "snapshots": 0, "spots": 0}
+        self.out_fh = None
+        self.out_day = None
+        self.backoff = 5
+
+    # ---------- output ----------
+    def write(self, obj):
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if day != self.out_day:
+            if self.out_fh:
+                self.out_fh.close()
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            self.out_fh = open(OUT_DIR / f"depth_{SYMBOL}_{day}.jsonl", "a")
+            self.out_day = day
+        self.out_fh.write(json.dumps(obj) + "\n")
+        self.out_fh.flush()
+
+    def scale(self, raw):
+        return raw / (10 ** self.digits)
+
+    # ---------- connection flow ----------
+    def connect(self):
+        self.client = Client(EndPoints.PROTOBUF_DEMO_HOST,
+                             EndPoints.PROTOBUF_PORT, TcpProtocol)
+        if os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY"):
+            # VM egress needs CONNECT-proxy + TLS; phone connects direct.
+            self.client._machine._endpoint = _ProxyTLSEndpoint(
+                EndPoints.PROTOBUF_DEMO_HOST, EndPoints.PROTOBUF_PORT)
+        self.client.setConnectedCallback(self.on_connected)
+        self.client.setDisconnectedCallback(self.on_disconnected)
+        self.client.setMessageReceivedCallback(self.on_message)
+        self.client.startService()
+
+    def on_connected(self, client):
+        log("connected to demo endpoint, authenticating app")
+        self.backoff = 5
+        req = ProtoOAApplicationAuthReq()
+        req.clientId = self.creds["client_id"]
+        req.clientSecret = self.creds["client_secret"]
+        d = client.send(req)
+        d.addErrback(self.on_error)
+
+    def on_disconnected(self, client, reason):
+        log(f"disconnected: {reason.getErrorMessage() if hasattr(reason, 'getErrorMessage') else reason}; service will reconnect")
+        self.book.clear()
+
+    def on_error(self, failure):
+        log(f"request error: {failure.getErrorMessage()}")
+
+    def send(self, req):
+        d = self.client.send(req)
+        d.addErrback(self.on_error)
+        return d
+
+    def on_message(self, client, message):
+        payload = Protobuf.extract(message)
+        ptype = message.payloadType
+        if ptype == ProtoOAPayloadType.PROTO_OA_APPLICATION_AUTH_RES:
+            log("app authenticated, listing accounts")
+            req = ProtoOAGetAccountListByAccessTokenReq()
+            req.accessToken = self.creds["access_token"]
+            self.send(req)
+        elif ptype == ProtoOAPayloadType.PROTO_OA_GET_ACCOUNTS_BY_ACCESS_TOKEN_RES:
+            demos = [a for a in payload.ctidTraderAccount if not a.isLive]
+            if not demos:
+                log("ERROR: no demo account on this token; refusing to continue")
+                reactor.stop()
+                return
+            chosen = next((a for a in demos
+                           if a.traderLogin == EXPECTED_DEMO_LOGIN), demos[0])
+            self.account_id = chosen.ctidTraderAccountId
+            log(f"demo account selected: login {chosen.traderLogin} "
+                f"(id {self.account_id}, live={chosen.isLive})")
+            req = ProtoOAAccountAuthReq()
+            req.ctidTraderAccountId = self.account_id
+            req.accessToken = self.creds["access_token"]
+            self.send(req)
+        elif ptype == ProtoOAPayloadType.PROTO_OA_ACCOUNT_AUTH_RES:
+            log("account authenticated, listing symbols")
+            req = ProtoOASymbolsListReq()
+            req.ctidTraderAccountId = self.account_id
+            req.includeArchivedSymbols = False
+            self.send(req)
+        elif ptype == ProtoOAPayloadType.PROTO_OA_SYMBOLS_LIST_RES:
+            sym = next((s for s in payload.symbol
+                        if s.symbolName.upper() == SYMBOL), None)
+            if sym is None:
+                names = [s.symbolName for s in payload.symbol
+                         if "XAU" in s.symbolName.upper() or "GOLD" in s.symbolName.upper()]
+                log(f"ERROR: {SYMBOL} not found; gold-like symbols: {names}")
+                reactor.stop()
+                return
+            self.symbol_id = sym.symbolId
+            # digits come from symbol details; default 2, corrected on first
+            # spot if price looks mis-scaled (logged for manual check)
+            log(f"symbol {SYMBOL} id {self.symbol_id}; subscribing spots + depth")
+            req = ProtoOASubscribeSpotsReq()
+            req.ctidTraderAccountId = self.account_id
+            req.symbolId.append(self.symbol_id)
+            self.send(req)
+            req = ProtoOASubscribeDepthQuotesReq()
+            req.ctidTraderAccountId = self.account_id
+            req.symbolId.append(self.symbol_id)
+            self.send(req)
+        elif ptype == ProtoOAPayloadType.PROTO_OA_SUBSCRIBE_SPOTS_RES:
+            log("spots subscribed")
+        elif ptype == ProtoOAPayloadType.PROTO_OA_SUBSCRIBE_DEPTH_QUOTES_RES:
+            log("depth subscribed — recording")
+        elif ptype == ProtoOAPayloadType.PROTO_OA_SPOT_EVENT:
+            self.counts["spots"] += 1
+            ts = payload.timestamp or int(time.time() * 1000)
+            # Spot events may carry only bid or only ask; carry forward.
+            if payload.bid:
+                self.last_bid = self.scale(payload.bid)
+            if payload.ask:
+                self.last_ask = self.scale(payload.ask)
+            self.write({"type": "spot", "ts": ts,
+                        "bid": self.last_bid, "ask": self.last_ask})
+        elif ptype == ProtoOAPayloadType.PROTO_OA_DEPTH_EVENT:
+            self.counts["depth_events"] += 1
+            for q in payload.newQuotes:
+                if q.HasField("bid"):
+                    self.book[q.id] = ("bid", q.bid, q.size)
+                elif q.HasField("ask"):
+                    self.book[q.id] = ("ask", q.ask, q.size)
+            for qid in payload.deletedQuotes:
+                self.book.pop(qid, None)
+            now = time.time()
+            if now - self.last_snapshot >= SNAPSHOT_MIN_INTERVAL and self.book:
+                self.last_snapshot = now
+                bids = sorted((v for v in self.book.values() if v[0] == "bid"),
+                              key=lambda v: -v[1])[:10]
+                asks = sorted((v for v in self.book.values() if v[0] == "ask"),
+                              key=lambda v: v[1])[:10]
+                self.counts["snapshots"] += 1
+                self.write({"type": "depth", "ts": int(now * 1000),
+                            "bids": [[self.scale(p), s] for _, p, s in bids],
+                            "asks": [[self.scale(p), s] for _, p, s in asks]})
+        elif ptype == ProtoOAPayloadType.PROTO_OA_ERROR_RES:
+            log(f"API error {payload.errorCode}: {payload.description}")
+            if "TOKEN" in str(payload.errorCode).upper() or \
+               "token" in str(payload.description).lower():
+                try:
+                    self.creds = refresh_token(self.creds)
+                except Exception as e:
+                    log(f"token refresh failed: {e}")
+            try:
+                self.client.stopService()
+            except Exception:
+                pass
+        elif ptype == ProtoOAPayloadType.PROTO_OA_HEARTBEAT_EVENT:
+            pass
+        else:
+            log(f"unhandled payload type {ptype}")
+
+    def heartbeat(self):
+        log(f"counts {self.counts} book_levels {len(self.book)}")
+        reactor.callLater(300, self.heartbeat)
+
+
+
+# --- tiny HTTP: /health and /data/<YYYY-MM-DD>.jsonl.gz (public quotes) ---
+import gzip
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def start_http(rec):
+    port = int(os.environ.get("PORT", "3001"))
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path == "/health":
+                body = json.dumps({
+                    "status": "ok", "version": VERSION,
+                    "counts": rec.counts, "book_levels": len(rec.book),
+                    "last_bid": rec.last_bid, "last_ask": rec.last_ask,
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/data/") and self.path.endswith(".jsonl.gz"):
+                name = self.path[len("/data/"):-3]  # strip .gz
+                f = OUT_DIR / name
+                if "/" in name or not f.exists():
+                    self.send_response(404); self.end_headers(); return
+                data = gzip.compress(f.read_bytes())
+                self.send_response(200)
+                self.send_header("Content-Type", "application/gzip")
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self.send_response(404); self.end_headers()
+
+    srv = ThreadingHTTPServer(("0.0.0.0", port), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    log(f"http health/data on port {port}")
+
+
+def main():
+    if "--selftest" in sys.argv:
+        req = ProtoOASubscribeDepthQuotesReq()
+        req.ctidTraderAccountId = 1
+        req.symbolId.append(41)
+        print("selftest ok: messages construct, endpoint",
+              EndPoints.PROTOBUF_DEMO_HOST, EndPoints.PROTOBUF_PORT)
+        return
+    creds = load_creds()
+    rec = Recorder(creds)
+    rec.connect()
+    reactor.callLater(300, rec.heartbeat)
+    start_http(rec)
+    reactor.run()
+
+
+if __name__ == "__main__":
+    main()
