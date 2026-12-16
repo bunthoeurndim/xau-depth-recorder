@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -179,9 +179,62 @@ class Recorder:
         self.recent = []  # 1/sec snapshots for dashboard heatmap (1h)
         self.last_recent = 0.0
         self.hi = self.lo = 0.0
+        self.shadow = []          # open shadow signals
+        self.shadow_done = []     # resolved, last 200
+        self.last_shadow = {}     # rule -> ts, cooldown
+        self.bunch_hist = []      # (ts, bunch) for shift detection
         self.out_fh = None
         self.out_day = None
         self.backoff = 5
+
+    # ---------- shadow signals (paper only, never orders) ----------
+    def shadow_tick(self, snap, mid, now):
+        bids, asks = snap["bids"][:5], snap["asks"][:5]
+        if len(bids) < 5 or len(asks) < 5:
+            return
+        # resolve open shadows: 5-min hold, $1.50 stop, $0.30 cost
+        for sh in list(self.shadow):
+            pnl = sh["dir"] * (mid - sh["entry"])
+            if pnl <= -1.50 or now - sh["ts"] >= 300:
+                sh["exit"] = mid
+                sh["pnl"] = round(pnl - 0.30, 3)
+                sh["held_s"] = int(now - sh["ts"])
+                self.shadow.remove(sh)
+                self.shadow_done.append(sh)
+                self.shadow_done = self.shadow_done[-200:]
+                try:
+                    DATA_DIR.mkdir(parents=True, exist_ok=True)
+                    with open(DATA_DIR / "shadow_journal.jsonl", "a") as f:
+                        f.write(json.dumps(sh) + "\n")
+                except Exception:
+                    pass
+        db = sum(mid - p for p, _ in bids) / 5
+        da = sum(p - mid for p, _ in asks) / 5
+        bunch = (da - db) / (da + db) if da + db else 0
+        self.bunch_hist.append((now, bunch))
+        self.bunch_hist = [(t, b) for t, b in self.bunch_hist if now - t <= 120]
+        def fire(rule, direction, why):
+            if now - self.last_shadow.get(rule, 0) < 300:
+                return
+            if any(sh["rule"] == rule for sh in self.shadow):
+                return
+            self.last_shadow[rule] = now
+            self.shadow.append({"rule": rule, "dir": direction, "entry": mid,
+                                "ts": now, "why": why})
+            log(f"shadow {rule} {'LONG' if direction > 0 else 'SHORT'} @ {mid:.2f} {why}")
+        # wall repulsion: mid within $0.35 of 1000-wall
+        if mid - bids[-1][0] <= 0.35:
+            fire("wall_bid", 1, f"wall {bids[-1][0]:.2f} dist {mid-bids[-1][0]:.2f}")
+        if asks[-1][0] - mid <= 0.35:
+            fire("wall_ask", -1, f"wall {asks[-1][0]:.2f} dist {asks[-1][0]-mid:.2f}")
+        # bunching shift: bunch moved >0.25 in 60s
+        old = [b for t, b in self.bunch_hist if 50 <= now - t <= 70]
+        if old:
+            shift = bunch - sum(old) / len(old)
+            if shift >= 0.25:
+                fire("bunch_up", 1, f"bunch {bunch:+.2f} shift {shift:+.2f}")
+            elif shift <= -0.25:
+                fire("bunch_dn", -1, f"bunch {bunch:+.2f} shift {shift:+.2f}")
 
     # ---------- output ----------
     def write(self, obj):
@@ -326,6 +379,7 @@ class Recorder:
                         mid = (snap["bids"][0][0] + snap["asks"][0][0]) / 2
                         self.hi = max(self.hi, mid)
                         self.lo = mid if not self.lo else min(self.lo, mid)
+                        self.shadow_tick(snap, mid, now)
         elif ptype == ProtoOAPayloadType.PROTO_OA_ERROR_RES:
             log(f"API error {payload.errorCode}: {payload.description}")
             if "TOKEN" in str(payload.errorCode).upper() or \
@@ -381,6 +435,19 @@ def start_http(rec):
             elif self.path == "/liquidation.json":
                 f = Path(__file__).resolve().parent / "liquidation.json"
                 body = f.read_bytes() if f.exists() else b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/shadow":
+                done = rec.shadow_done
+                by = {}
+                for sh in done:
+                    b = by.setdefault(sh["rule"], {"n": 0, "pnl": 0.0, "wins": 0})
+                    b["n"] += 1; b["pnl"] = round(b["pnl"] + sh["pnl"], 2)
+                    b["wins"] += 1 if sh["pnl"] > 0 else 0
+                body = json.dumps({"open": rec.shadow, "done": len(done),
+                                   "by_rule": by, "recent": done[-10:]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
