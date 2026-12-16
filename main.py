@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -175,6 +175,10 @@ class Recorder:
         self.book = {}  # quote id -> (side, price_raw, size_raw)
         self.last_snapshot = 0.0
         self.counts = {"depth_events": 0, "snapshots": 0, "spots": 0}
+        self.started_at = int(time.time() * 1000)
+        self.recent = []  # 1/sec snapshots for dashboard heatmap (1h)
+        self.last_recent = 0.0
+        self.hi = self.lo = 0.0
         self.out_fh = None
         self.out_day = None
         self.backoff = 5
@@ -309,9 +313,19 @@ class Recorder:
                 asks = sorted((v for v in self.book.values() if v[0] == "ask"),
                               key=lambda v: v[1])[:10]
                 self.counts["snapshots"] += 1
-                self.write({"type": "depth", "ts": int(now * 1000),
-                            "bids": [[self.scale(p), s] for _, p, s in bids],
-                            "asks": [[self.scale(p), s] for _, p, s in asks]})
+                snap = {"type": "depth", "ts": int(now * 1000),
+                        "bids": [[self.scale(p), s] for _, p, s in bids],
+                        "asks": [[self.scale(p), s] for _, p, s in asks]}
+                self.write(snap)
+                if now - self.last_recent >= 1.0:
+                    self.last_recent = now
+                    self.recent.append({"ts": snap["ts"], "bids": snap["bids"][:5],
+                                        "asks": snap["asks"][:5]})
+                    self.recent = self.recent[-3600:]
+                    if snap["bids"] and snap["asks"]:
+                        mid = (snap["bids"][0][0] + snap["asks"][0][0]) / 2
+                        self.hi = max(self.hi, mid)
+                        self.lo = mid if not self.lo else min(self.lo, mid)
         elif ptype == ProtoOAPayloadType.PROTO_OA_ERROR_RES:
             log(f"API error {payload.errorCode}: {payload.description}")
             if "TOKEN" in str(payload.errorCode).upper() or \
@@ -349,7 +363,38 @@ def start_http(rec):
             pass
 
         def do_GET(self):
-            if self.path == "/health":
+            if self.path in ("/", "/index.html"):
+                f = Path(__file__).resolve().parent / "dashboard.html"
+                body = f.read_bytes() if f.exists() else b"dashboard missing"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/liquidation.json":
+                f = Path(__file__).resolve().parent / "liquidation.json"
+                body = f.read_bytes() if f.exists() else b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/api/book":
+                bids = sorted((v for v in rec.book.values() if v[0] == "bid"),
+                              key=lambda v: -v[1])[:5]
+                asks = sorted((v for v in rec.book.values() if v[0] == "ask"),
+                              key=lambda v: v[1])[:5]
+                body = json.dumps({
+                    "ts": int(time.time() * 1000), "started_at": rec.started_at,
+                    "bid": rec.last_bid, "ask": rec.last_ask,
+                    "hi": rec.hi, "lo": rec.lo, "counts": rec.counts,
+                    "bids": [[rec.scale(p), s] for _, p, s in bids],
+                    "asks": [[rec.scale(p), s] for _, p, s in asks],
+                    "recent": rec.recent,
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/health":
                 body = json.dumps({
                     "status": "ok", "version": VERSION,
                     "counts": rec.counts, "book_levels": len(rec.book),
