@@ -21,11 +21,21 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-DATA_DIR = Path(os.environ.get("DATA_DIR", "~/.xau-depth-recorder")).expanduser()
+def _data_dir():
+    if os.environ.get("DATA_DIR"):
+        return Path(os.environ["DATA_DIR"]).expanduser()
+    # Homedroid: phone Home is mounted at /mnt/homedroid in deployments;
+    # launch env is frozen at creation, so detect it in code.
+    if Path("/mnt/homedroid").is_dir():
+        return Path("/mnt/homedroid/.xau-depth-recorder")
+    return Path("~/.xau-depth-recorder").expanduser()
+
+
+DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
