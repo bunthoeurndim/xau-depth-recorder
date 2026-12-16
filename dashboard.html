@@ -42,8 +42,8 @@ td:first-child,th:first-child{text-align:left}
  </div>
 </div>
 <div class="card" style="margin-top:12px">
- <div class="mut" style="margin-bottom:8px">Book heatmap — last hour (green bid levels, red ask levels, 1-min candles)</div>
- <canvas id="heat" width="920" height="260"></canvas>
+ <div class="mut" style="margin-bottom:8px">Book heatmap, Bookmap-style — last hour (bright = bigger resting size, dots = mid price, COB = current book)</div>
+ <canvas id="heat" width="920" height="340"></canvas>
 </div>
 <div class="card" style="margin-top:12px">
  <div class="mut" style="margin-bottom:8px">Simulated liquidation heatmap — 120 days (red hot/new, green cold/old, daily candles)</div>
@@ -80,29 +80,50 @@ async function tick(){
  }catch(e){$('live').className='pill bad';$('live').textContent='offline';}
 }
 function draw(recent){
- const c=$('heat'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
+ const c=$('heat'),x=c.getContext('2d');
+ const W=c.width,H=c.height,COB=110,PW=W-COB;
+ x.fillStyle='#0a1626';x.fillRect(0,0,W,H);
  if(!recent||recent.length<2)return;
  let lo=1e9,hi=-1e9;
  recent.forEach(s=>{s.bids.concat(s.asks).forEach(l=>{lo=Math.min(lo,l[0]);hi=Math.max(hi,l[0]);});});
- const pad=(hi-lo)*0.08||1;lo-=pad;hi+=pad;
- const X=i=>i/(recent.length-1)*c.width, Y=p=>c.height-(p-lo)/(hi-lo)*c.height;
+ const pad=(hi-lo)*0.1||1;lo-=pad;hi+=pad;
+ const X=i=>i/(recent.length-1)*PW, Y=p=>H-(p-lo)/(hi-lo)*H;
+ const col=size=>size>=1000?'rgba(255,60,40,.95)':size>=500?'rgba(255,140,30,.9)':
+   size>=250?'rgba(240,200,60,.85)':size>=150?'rgba(90,160,220,.8)':'rgba(50,90,150,.75)';
+ const bw=Math.max(2,PW/recent.length);
  recent.forEach((s,i)=>{
-  s.bids.forEach(l=>{x.fillStyle='rgba(47,191,113,.55)';x.fillRect(X(i),Y(l[0])-1.5,Math.max(2,c.width/recent.length),3);});
-  s.asks.forEach(l=>{x.fillStyle='rgba(229,83,75,.55)';x.fillRect(X(i),Y(l[0])-1.5,Math.max(2,c.width/recent.length),3);});
+  s.bids.concat(s.asks).forEach(l=>{
+   x.fillStyle=col(l[1]);
+   x.fillRect(X(i),Y(l[0])-2,bw,4);
+  });
  });
- const per=Math.max(1,Math.floor(recent.length/60));
- for(let k=0;k*per<recent.length;k++){
-  const seg=recent.slice(k*per,(k+1)*per).map(s=>(s.bids[0][0]+s.asks[0][0])/2);
-  const o=seg[0],cl=seg[seg.length-1],h=Math.max(...seg),l=Math.min(...seg);
-  const px=X(k*per+per/2),up=cl>=o;
-  x.strokeStyle=up?'#e8eef7':'#8fa3bf';x.lineWidth=1;
-  x.beginPath();x.moveTo(px,Y(h));x.lineTo(px,Y(l));x.stroke();
-  x.fillStyle=up?'#e8eef7':'#5b6b82';
-  const y1=Y(Math.max(o,cl)),y2=Y(Math.min(o,cl));
-  x.fillRect(px-3,y1,6,Math.max(1.5,y2-y1));
- }
+ // price dots (mid), Bookmap trade-dot style
+ recent.forEach((s,i)=>{
+  if(i%3)return;
+  const m=(s.bids[0][0]+s.asks[0][0])/2;
+  const up=i>=3&&m>=(recent[i-3].bids[0][0]+recent[i-3].asks[0][0])/2;
+  x.fillStyle=up?'#35e08a':'#ff5347';
+  x.beginPath();x.arc(X(i),Y(m),2.6,0,7);x.fill();
+ });
+ // COB: current order book bars, right edge
+ const last=recent[recent.length-1];
+ x.fillStyle='#0d1c31';x.fillRect(PW,0,COB,H);
+ x.fillStyle='#8fa3bf';x.font='11px system-ui';x.fillText('COB',PW+6,14);
+ const bar=(l,side)=>{
+  const w=10+Math.log10(l[1]/100+1)*55;
+  x.fillStyle=side>0?'rgba(53,224,138,.85)':'rgba(255,83,71,.85)';
+  x.fillRect(PW+4,Y(l[0])-5,w,10);
+  x.fillStyle='#e8eef7';x.font='10px system-ui';
+  x.fillText(l[0].toFixed(2),PW+8+w,Y(l[0])+3);
+ };
+ last.asks.forEach(l=>bar(l,-1));
+ last.bids.forEach(l=>bar(l,1));
+ // grid + labels
+ x.strokeStyle='rgba(120,150,190,.18)';x.setLineDash([3,5]);
+ for(let g=1;g<5;g++){x.beginPath();x.moveTo(0,H*g/5);x.lineTo(PW,H*g/5);x.stroke();}
+ x.setLineDash([]);
  x.fillStyle='#8fa3bf';x.font='12px system-ui';
- x.fillText(hi.toFixed(1),6,14);x.fillText(lo.toFixed(1),6,c.height-6);
+ x.fillText(hi.toFixed(1),6,14);x.fillText(lo.toFixed(1),6,H-6);
 }
 tick();setInterval(tick,1000);
 async function liq(){
