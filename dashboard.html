@@ -20,8 +20,9 @@ h1{font-size:19px;margin:2px 0}h1 span{color:var(--gold)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td,th{padding:4px 6px;text-align:right}th{color:var(--mut);font-weight:500;font-size:12px}
 td:first-child,th:first-child{text-align:left}
-.chartwrap{position:relative;height:360px}
+.chartwrap{position:relative;height:420px}
 .chartwrap canvas.bands{position:absolute;inset:0;pointer-events:none;z-index:0}
+.axiszone{position:absolute;top:0;right:0;width:78px;height:100%;z-index:5;touch-action:none;cursor:ns-resize}
 .chartwrap .chart{position:absolute;inset:0;z-index:1}
 button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:3px 10px;cursor:pointer}
 .tf button.on{background:var(--gold);color:#111}
@@ -47,12 +48,12 @@ button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-r
  </div>
 </div>
 <div class="card">
- <div class="row"><span class="mut">Book heatmap — last hour, 1-min candles (bright band = bigger resting size)</span>
+ <div class="row"><span class="mut">📈 Price — last hour &nbsp;<span style='color:#2fe08a'>— buyer wall below</span> <span style='color:#ff5347'>— seller wall above</span></span>
  <span class="tf"><button onclick="fit('book')">Fit</button></span></div>
  <div class="chartwrap" id="bookWrap"><canvas class="bands" id="bookBands"></canvas><div class="chart" id="bookChart"></div></div>
 </div>
 <div class="card">
- <div class="row"><span class="mut">Simulated liquidation heatmap — daily candles (red hot/new, green cold/old)</span>
+ <div class="row"><span class="mut">🔥 Liquidation heatmap — 120 days &nbsp;<span style='color:#ff5347'>■ hot (new stops)</span> <span style='color:#35e08a'>■ cold (old stops)</span> &nbsp; dashed line = nearest hot zone</span>
  <span class="tf"><button onclick="fit('liq')">Fit</button></span></div>
  <div class="chartwrap" id="liqWrap"><canvas class="bands" id="liqBands"></canvas><div class="chart" id="liqChart"></div></div>
  <div class="row mut"><span id="liqTop"></span><span id="liqGen"></span></div>
@@ -60,19 +61,67 @@ button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-r
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(x,d=2)=>x?x.toFixed(d):'—';
-const chartOpts=h=>({height:h,layout:{background:{color:'transparent'},textColor:'#8fa3bf'},
+const chartOpts=h=>({height:h,layout:{background:{color:'transparent'},textColor:'#c7d5ea',fontSize:14},
  grid:{vertLines:{color:'rgba(120,150,190,.12)'},horzLines:{color:'rgba(120,150,190,.12)'}},
  timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#1f2b42'},
  rightPriceScale:{borderColor:'#1f2b42'},
- crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
+ crosshair:{mode:LightweightCharts.CrosshairMode.Normal,
+  vertLine:{color:'#e8b64c',labelBackgroundColor:'#1c2a42'},
+  horzLine:{color:'#e8b64c',labelBackgroundColor:'#1c2a42'}}});
 function mkChart(id){
- const el=$(id),chart=LightweightCharts.createChart(el,chartOpts(360));
- const series=chart.addCandlestickSeries({upColor:'#e8eef7',downColor:'#5b6b82',
-  wickUpColor:'#e8eef7',wickDownColor:'#8fa3bf',borderVisible:false});
+ const el=$(id),chart=LightweightCharts.createChart(el,chartOpts(420));
+ const series=chart.addCandlestickSeries({upColor:'#2fbf71',downColor:'#e5534b',
+  wickUpColor:'#2fbf71',wickDownColor:'#e5534b',borderVisible:false,
+  priceLineColor:'#e8b64c',lastValueVisible:true});
  new ResizeObserver(()=>chart.applyOptions({width:el.clientWidth})).observe(el);
  return {chart,series,el};
 }
 const book=mkChart('bookChart'), liqC=mkChart('liqChart');
+// TradingView nature: wheel over price numbers (right edge) zooms price, not page
+function priceAxisWheel(wrapId,obj){
+ const el=$(wrapId);
+ el.addEventListener('wheel',e=>{
+  const r=el.getBoundingClientRect();
+  if(e.clientX<r.right-75)return;          // only over price numbers
+  e.preventDefault();e.stopPropagation();
+  const h=r.height, top=obj.series.coordinateToPrice(0), bot=obj.series.coordinateToPrice(h);
+  if(top===null||bot===null)return;
+  const mid=(top+bot)/2, half=(top-bot)/2*(e.deltaY>0?1.15:0.87);
+  obj.chart.priceScale('right').applyOptions({autoScale:false});
+  obj.chart.priceScale('right').setVisibleRange({from:mid-half,to:mid+half});
+  if(obj===book)drawBookBands();else drawLiqBands();
+ },{passive:false});
+ // touch: drag on price numbers zooms price (page must not scroll)
+ const zone=document.createElement('div');zone.className='axiszone';el.appendChild(zone);
+ let lastY=null;
+ const zoomBy=f=>{
+  const r=el.getBoundingClientRect();
+  const top=obj.series.coordinateToPrice(0),bot=obj.series.coordinateToPrice(r.height);
+  if(top===null||bot===null)return;
+  const mid=(top+bot)/2,half=(top-bot)/2*f;
+  obj.chart.priceScale('right').applyOptions({autoScale:false});
+  obj.chart.priceScale('right').setVisibleRange({from:mid-half,to:mid+half});
+  if(obj===book)drawBookBands();else drawLiqBands();
+ };
+ zone.addEventListener('touchstart',e=>{lastY=e.touches[0].clientY;e.preventDefault();},{passive:false});
+ zone.addEventListener('touchmove',e=>{
+  e.preventDefault();
+  const y=e.touches[0].clientY;
+  if(lastY!==null)zoomBy(Math.exp((y-lastY)*0.008));
+  lastY=y;
+ },{passive:false});
+ zone.addEventListener('mousedown',e=>{lastY=e.clientY;
+  const mv=ev=>{zoomBy(Math.exp((ev.clientY-lastY)*0.008));lastY=ev.clientY;};
+  const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);};
+  addEventListener('mousemove',mv);addEventListener('mouseup',up);});
+ el.addEventListener('dblclick',e=>{
+  const r=el.getBoundingClientRect();
+  if(e.clientX>=r.right-75)obj.chart.priceScale('right').applyOptions({autoScale:true});
+ });
+}
+priceAxisWheel('bookWrap',book);priceAxisWheel('liqWrap',liqC);
+const wallBid=book.chart.addLineSeries({color:'#2fe08a',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'buyer wall'});
+const wallAsk=book.chart.addLineSeries({color:'#ff5347',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'seller wall'});
 function fit(k){(k==='book'?book:liqC).chart.timeScale().fitContent();}
 
 // ---- book panel ----
@@ -81,19 +130,6 @@ function drawBookBands(){
  const c=$('bookBands'),wrap=$('bookWrap');
  c.width=wrap.clientWidth;c.height=wrap.clientHeight;
  const x=c.getContext('2d');x.fillStyle='#0a1626';x.fillRect(0,0,c.width,c.height);
- if(!bookData)return;
- const col=s=>s>=1000?'rgba(255,60,40,.95)':s>=500?'rgba(255,140,30,.9)':
-  s>=250?'rgba(240,200,60,.85)':s>=150?'rgba(90,160,220,.8)':'rgba(50,90,150,.75)';
- const ts=book.chart.timeScale();
- bookData.forEach(s=>{
-  const px=ts.timeToCoordinate(Math.floor(s.ts/1000));
-  if(px===null)return;
-  s.bids.concat(s.asks).forEach(l=>{
-   const py=book.series.priceToCoordinate(l[0]);
-   if(py===null)return;
-   x.fillStyle=col(l[1]);x.fillRect(px-2,py-2,4,4);
-  });
- });
 }
 book.chart.timeScale().subscribeVisibleLogicalRangeChange(drawBookBands);
 
@@ -131,7 +167,25 @@ async function tick(){
   const candles=Object.values(byMin).sort((a,b)=>a.time-b.time);
   if(candles.length){book.series.setData(candles);
    if(!bookFitted){book.chart.timeScale().fitContent();bookFitted=true;}}
-  drawBookBands();
+  const wb={},wa={};
+  d.recent.forEach(s=>{
+   if(s.bids.length)wb[Math.floor(s.ts/60000)*60]=s.bids[s.bids.length-1][0];
+   if(s.asks.length)wa[Math.floor(s.ts/60000)*60]=s.asks[s.asks.length-1][0];
+  });
+  // who controls: price direction + which wall is retreating (last 10 min)
+  const rec=d.recent, now=rec[rec.length-1];
+  const past=rec.find(r=>r.ts>=now.ts-600000)||rec[0];
+  const midN=(now.bids[0][0]+now.asks[0][0])/2, midP=(past.bids[0][0]+past.asks[0][0])/2;
+  const dPrice=midN-midP;
+  const askWallMove=now.asks[now.asks.length-1][0]-past.asks[past.asks.length-1][0];
+  const bidWallMove=now.bids[now.bids.length-1][0]-past.bids[past.bids.length-1][0];
+  let who,why,col;
+  if(dPrice>0.8){who='🟢 BUYERS control';why='price pushed up $'+dPrice.toFixed(2)+' in 10 min, sellers backing away';col='#2fe08a';}
+  else if(dPrice<-0.8){who='🔴 SELLERS control';why='price pushed down $'+Math.abs(dPrice).toFixed(2)+' in 10 min, buyers backing away';col='#ff5347';}
+  else{who='⚖️ Nobody — balanced';why='price moved only $'+Math.abs(dPrice).toFixed(2)+' in 10 min, both sides holding';col='#e8b64c';}
+  $('control').innerHTML='Who controls now: <span style="color:'+col+'">'+who+'</span><div style="font-size:13px;font-weight:400;color:#8fa3bf">'+why+'</div>';
+  wallBid.setData(Object.entries(wb).map(([t,v])=>({time:+t,value:v})).sort((a,b)=>a.time-b.time));
+  wallAsk.setData(Object.entries(wa).map(([t,v])=>({time:+t,value:v})).sort((a,b)=>a.time-b.time));
  }catch(e){$('live').className='pill bad';$('live').textContent='offline';}
 }
 
@@ -142,14 +196,14 @@ function drawLiqBands(){
  c.width=wrap.clientWidth;c.height=wrap.clientHeight;
  const x=c.getContext('2d');x.fillStyle='#05080f';x.fillRect(0,0,c.width,c.height);
  if(!liqData)return;
- liqData.bins.forEach(b=>{
+ liqData.bins.filter(b=>b.i>=0.18).forEach(b=>{
   const py=liqC.series.priceToCoordinate(b.p);
   const py2=liqC.series.priceToCoordinate(b.p+liqData.bin);
   if(py===null||py2===null)return;
   const t=Math.min(1,b.age/60);
   const r=Math.round(229*(1-t)+20*t),g=Math.round(60*(1-t)+200*t),bl=Math.round(50*(1-t)+140*t);
-  x.fillStyle=`rgba(${r},${g},${bl},${0.10+0.70*b.i})`;
-  x.fillRect(c.width*0.30,py2,c.width*0.70,Math.max(1.5,py-py2));
+  x.fillStyle=`rgba(${r},${g},${bl},${0.06+0.82*Math.pow(b.i,1.4)})`;
+  x.fillRect(0,py2,c.width,Math.max(1.5,py-py2));
  });
 }
 liqC.chart.timeScale().subscribeVisibleLogicalRangeChange(drawLiqBands);
