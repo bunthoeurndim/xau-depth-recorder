@@ -138,7 +138,7 @@ async function tick(){
      window._bookCols=Object.values(window._bookColMap||{}).sort((a,b)=>a.time-b.time);
     }catch(e){}
     window._bars1m=seed;seed=seed.slice(-180);window._velaBars=seed;
-    vela=window._vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark',timezone:'Asia/Phnom_Penh'});
+    vela=window._vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1m',theme:'dark',timezone:'Asia/Phnom_Penh'});
     try{vela.addNativeIndicator('xau.book');}catch(e){}
    })();
   }
@@ -212,7 +212,10 @@ document.querySelectorAll('.tfb').forEach(b=>b.onclick=()=>{
   a.high=Math.max(a.high,k.high);a.low=Math.min(a.low,k.low);a.close=k.close;});
  const bars=Object.values(agg).sort((a,b)=>a.time-b.time);
  window._velaBars=bars;
- try{window._vela.setMarket({data:bars,timeframe:String(tf)});}catch(e){}
+ try{document.getElementById('velaChart').innerHTML='';
+  window._vela=new Vela.Vela('#velaChart',{data:bars.slice(-180),
+   timeframe:tf===60?'1h':tf+'m',theme:'dark',timezone:'Asia/Phnom_Penh'});
+  window._vela.addNativeIndicator('xau.book');}catch(e){}
  if(window._bookGrid&&(window._bookCols||[]).length){
   const cm={};window._bookCols.forEach(c=>{const t=Math.floor(c.time/span)*span;
    const m=cm[t]||(cm[t]={});for(let i=0;i<c.levels.length;i+=2)
