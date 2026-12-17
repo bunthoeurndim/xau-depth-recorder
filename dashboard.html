@@ -48,9 +48,8 @@ button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-r
  </div>
 </div>
 <div class="card">
- <div id="control" style="font-size:19px;font-weight:700;padding:2px 0 10px">Who controls now: …</div><div class="row"><span class="mut">📈 Price — last hour &nbsp;<span style='color:#2fe08a'>— buyer wall below</span> <span style='color:#ff5347'>— seller wall above</span></span>
- <span class="tf"><button onclick="fit('book')">Fit</button></span></div>
- <div class="chartwrap" id="bookWrap"><canvas class="bands" id="bookBands"></canvas><div class="chart" id="bookChart"></div></div>
+ <div id="control" style="font-size:19px;font-weight:700;padding:2px 0 10px">Who controls now: …</div><div class="row"><span class="mut">📈 Price — last hour &nbsp;<span style='color:#2fe08a'>buyer wall <b id="wallBidT">—</b></span> · <span style='color:#ff5347'>seller wall <b id="wallAskT">—</b></span></span></div>
+ <div id="velaChart" style="height:420px"></div>
 </div>
 <div class="card">
  <div class="row"><span class="mut">🔥 Liquidation heatmap — 120 days &nbsp;<span style='color:#ff5347'>■ hot (new stops)</span> <span style='color:#35e08a'>■ cold (old stops)</span> &nbsp; dashed line = nearest hot zone</span>
@@ -58,6 +57,7 @@ button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-r
  <div class="chartwrap" id="liqWrap"><canvas class="bands" id="liqBands"></canvas><div class="chart" id="liqChart"></div></div>
  <div class="row mut"><span id="liqTop"></span><span id="liqGen"></span></div>
 </div>
+<script src="https://unpkg.com/@luxalgo/vela/dist/vela.global.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(x,d=2)=>x?x.toFixed(d):'—';
@@ -76,7 +76,7 @@ function mkChart(id){
  new ResizeObserver(()=>chart.applyOptions({width:el.clientWidth})).observe(el);
  return {chart,series,el};
 }
-const book=mkChart('bookChart'), liqC=mkChart('liqChart');
+const liqC=mkChart('liqChart');
 // TradingView nature: wheel over price numbers (right edge) zooms price, not page
 function priceAxisWheel(wrapId,obj){
  const el=$(wrapId);
@@ -85,7 +85,7 @@ function priceAxisWheel(wrapId,obj){
   if(e.clientX<r.right-75)return;          // only over price numbers
   e.preventDefault();e.stopPropagation();
   zoomPrice(obj,e.deltaY>0?1.12:0.89);
-  if(obj===book)drawBookBands();else drawLiqBands();
+  drawLiqBands();
  },{passive:false});
  // touch: drag on price numbers zooms price (page must not scroll)
  const zone=document.createElement('div');zone.className='axiszone';el.appendChild(zone);
@@ -106,47 +106,37 @@ function priceAxisWheel(wrapId,obj){
   const r=el.getBoundingClientRect();
   if(e.clientX>=r.right-75){ // reset: center on current price, sensible span
    const p=obj.series.coordinateToPrice(r.height/2);
-   const mid=(window._lastMid&&obj===book)?window._lastMid:p;
-   const span=obj===book?2.5:450;
+   const mid=p;
+   const span=450;
    const c=(window._lastMid||mid);
    if(c){setPriceRange(obj,c-span,c+span);
-   requestAnimationFrame(()=>{if(obj===book)drawBookBands();else drawLiqBands();});}
+   requestAnimationFrame(()=>{drawLiqBands();});}
   }
  });
 }
-priceAxisWheel('bookWrap',book);priceAxisWheel('liqWrap',liqC);
+priceAxisWheel('liqWrap',liqC);
 function zoomPrice(obj,f){
  if(!obj.range){ // seed from current visible prices once
-  const el=obj===book?$('bookWrap'):$('liqWrap'),r=el.getBoundingClientRect();
+  const el=$('liqWrap'),r=el.getBoundingClientRect();
   const top=obj.series.coordinateToPrice(0),bot=obj.series.coordinateToPrice(r.height);
   if(top===null||bot===null)return;
   obj.range={minValue:bot,maxValue:top};
  }
  const mid=(obj.range.minValue+obj.range.maxValue)/2;
  let half=(obj.range.maxValue-obj.range.minValue)/2*f;
- half=Math.max(obj===book?0.3:20,Math.min(obj===book?60:1200,half));
+ half=Math.max(20,Math.min(1200,half));
  setPriceRange(obj,mid-half,mid+half);
- requestAnimationFrame(()=>{if(obj===book)drawBookBands();else drawLiqBands();});
+ requestAnimationFrame(()=>{drawLiqBands();});
 }
 function setPriceRange(obj,lo,hi){
  obj.range=(lo===null)?null:{minValue:lo,maxValue:hi};
  const prov=obj.range?()=>({priceRange:obj.range}):()=>null;
  obj.series.applyOptions({autoscaleInfoProvider:prov});
- if(obj===book){wallBid.applyOptions({autoscaleInfoProvider:prov});
-  wallAsk.applyOptions({autoscaleInfoProvider:prov});}
 }
-const wallBid=book.chart.addLineSeries({color:'#2fe08a',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'buyer wall'});
-const wallAsk=book.chart.addLineSeries({color:'#ff5347',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'seller wall'});
-function fit(k){(k==='book'?book:liqC).chart.timeScale().fitContent();}
+function fit(k){liqC.chart.timeScale().fitContent();}
 
-// ---- book panel ----
-let bookData=null,bookFitted=false;
-function drawBookBands(){
- const c=$('bookBands'),wrap=$('bookWrap');
- c.width=wrap.clientWidth;c.height=wrap.clientHeight;
- const x=c.getContext('2d');x.fillStyle='#0a1626';x.fillRect(0,0,c.width,c.height);
-}
-book.chart.timeScale().subscribeVisibleLogicalRangeChange(drawBookBands);
+// ---- book panel (Vela) ----
+let vela=null,velaWalls={};
 
 async function tick(){
  try{
@@ -179,9 +169,13 @@ async function tick(){
    const k=byMin[t]||(byMin[t]={time:t,open:m,high:m,low:m,close:m});
    k.high=Math.max(k.high,m);k.low=Math.min(k.low,m);k.close=m;
   });
-  const candles=Object.values(byMin).sort((a,b)=>a.time-b.time);
-  if(candles.length){book.series.setData(candles);
-   if(!bookFitted){book.chart.timeScale().fitContent();bookFitted=true;}}
+  const candles=Object.values(byMin).sort((a,b)=>a.time-b.time)
+   .map(c=>({time:c.time*1000,open:c.open,high:c.high,low:c.low,close:c.close}));
+  if(candles.length&&window.Vela){
+   if(!vela){vela=new Vela.Vela('#velaChart',{data:candles,timeframe:'1',theme:'dark'});}
+   else if(!window._velaBusy){window._velaBusy=true;
+    vela.setMarket({data:candles}).finally(()=>window._velaBusy=false);}
+  }
   const wb={},wa={};
   d.recent.forEach(s=>{
    if(s.bids.length)wb[Math.floor(s.ts/60000)*60]=s.bids[s.bids.length-1][0];
@@ -200,8 +194,16 @@ async function tick(){
   else{who='⚖️ Nobody — balanced';why='price moved only $'+Math.abs(dPrice).toFixed(2)+' in 10 min, both sides holding';col='#e8b64c';}
   window._lastMid=midN;
   $('control').innerHTML='Who controls now: <span style="color:'+col+'">'+who+'</span><div style="font-size:13px;font-weight:400;color:#8fa3bf">'+why+'</div>';
-  wallBid.setData(Object.entries(wb).map(([t,v])=>({time:+t,value:v})).sort((a,b)=>a.time-b.time));
-  wallAsk.setData(Object.entries(wa).map(([t,v])=>({time:+t,value:v})).sort((a,b)=>a.time-b.time));
+  const bw=now.bids[now.bids.length-1][0],aw=now.asks[now.asks.length-1][0];
+  $('wallBidT').textContent=bw.toFixed(2);$('wallAskT').textContent=aw.toFixed(2);
+  if(vela&&vela.drawings){try{
+   const mk=(key,price,color)=>{
+    if(velaWalls[key])vela.drawings.update(velaWalls[key],{points:[{time:now.ts,price}]});
+    else{const dr=vela.drawings.add('hline',{points:[{time:now.ts,price}],style:{color,lineWidth:2}});
+     if(dr)velaWalls[key]=dr.id;}
+   };
+   mk('bid',bw,'#2fe08a');mk('ask',aw,'#ff5347');
+  }catch(e){}}
  }catch(e){$('live').className='pill bad';$('live').textContent='offline';}
 }
 
@@ -238,5 +240,5 @@ async function liq(){
  }catch(e){$('liqTop').textContent='liquidation model not loaded';}
 }
 tick();setInterval(tick,2000);liq();
-window.addEventListener('resize',()=>{drawBookBands();drawLiqBands();});
+window.addEventListener('resize',drawLiqBands);
 </script></body></html>
