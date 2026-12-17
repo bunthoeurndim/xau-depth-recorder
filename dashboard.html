@@ -84,23 +84,13 @@ function priceAxisWheel(wrapId,obj){
   const r=el.getBoundingClientRect();
   if(e.clientX<r.right-75)return;          // only over price numbers
   e.preventDefault();e.stopPropagation();
-  const h=r.height, top=obj.series.coordinateToPrice(0), bot=obj.series.coordinateToPrice(h);
-  if(top===null||bot===null)return;
-  const mid=(top+bot)/2, half=(top-bot)/2*(e.deltaY>0?1.15:0.87);
-  setPriceRange(obj,mid-half,mid+half);
+  zoomPrice(obj,e.deltaY>0?1.12:0.89);
   if(obj===book)drawBookBands();else drawLiqBands();
  },{passive:false});
  // touch: drag on price numbers zooms price (page must not scroll)
  const zone=document.createElement('div');zone.className='axiszone';el.appendChild(zone);
  let lastY=null;
- const zoomBy=f=>{
-  const r=el.getBoundingClientRect();
-  const top=obj.series.coordinateToPrice(0),bot=obj.series.coordinateToPrice(r.height);
-  if(top===null||bot===null)return;
-  const mid=(top+bot)/2,half=(top-bot)/2*f;
-  setPriceRange(obj,mid-half,mid+half);
-  if(obj===book)drawBookBands();else drawLiqBands();
- };
+ const zoomBy=f=>zoomPrice(obj,f);
  zone.addEventListener('touchstart',e=>{lastY=e.touches[0].clientY;e.preventDefault();},{passive:false});
  zone.addEventListener('touchmove',e=>{
   e.preventDefault();
@@ -118,6 +108,19 @@ function priceAxisWheel(wrapId,obj){
  });
 }
 priceAxisWheel('bookWrap',book);priceAxisWheel('liqWrap',liqC);
+function zoomPrice(obj,f){
+ if(!obj.range){ // seed from current visible prices once
+  const el=obj===book?$('bookWrap'):$('liqWrap'),r=el.getBoundingClientRect();
+  const top=obj.series.coordinateToPrice(0),bot=obj.series.coordinateToPrice(r.height);
+  if(top===null||bot===null)return;
+  obj.range={minValue:bot,maxValue:top};
+ }
+ const mid=(obj.range.minValue+obj.range.maxValue)/2;
+ let half=(obj.range.maxValue-obj.range.minValue)/2*f;
+ half=Math.max(0.3,Math.min(60,half));
+ setPriceRange(obj,mid-half,mid+half);
+ if(obj===book)drawBookBands();else drawLiqBands();
+}
 function setPriceRange(obj,lo,hi){
  obj.range=(lo===null)?null:{minValue:lo,maxValue:hi};
  obj.series.applyOptions({autoscaleInfoProvider:obj.range?()=>({priceRange:obj.range}):undefined});
