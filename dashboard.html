@@ -123,7 +123,10 @@ function zoomPrice(obj,f){
 }
 function setPriceRange(obj,lo,hi){
  obj.range=(lo===null)?null:{minValue:lo,maxValue:hi};
- obj.series.applyOptions({autoscaleInfoProvider:obj.range?()=>({priceRange:obj.range}):undefined});
+ const prov=obj.range?()=>({priceRange:obj.range}):undefined;
+ obj.series.applyOptions({autoscaleInfoProvider:prov});
+ if(obj===book){wallBid.applyOptions({autoscaleInfoProvider:prov});
+  wallAsk.applyOptions({autoscaleInfoProvider:prov});}
 }
 const wallBid=book.chart.addLineSeries({color:'#2fe08a',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'buyer wall'});
 const wallAsk=book.chart.addLineSeries({color:'#ff5347',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'seller wall'});
