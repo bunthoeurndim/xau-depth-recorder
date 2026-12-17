@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.7.9"
+VERSION = "1.7.10"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -434,6 +434,7 @@ def start_http(rec):
             pass
 
         def do_GET(self):
+            self.path = self.path.split('?')[0]
             if self.path in ("/", "/index.html"):
                 f = Path(__file__).resolve().parent / "dashboard.html"
                 body = f.read_bytes() if f.exists() else b"dashboard missing"
@@ -512,6 +513,7 @@ def start_http(rec):
                 data = gzip.compress(f.read_bytes())
                 self.send_response(200)
                 self.send_header("Content-Type", "application/gzip")
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(data)
             else:
