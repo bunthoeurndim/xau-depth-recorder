@@ -2,7 +2,6 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>XAU Depth Recorder</title>
-<script src="/lightweight-charts.js"></script>
 <style>
 :root{--bg:#0b0f17;--card:#121a29;--line:#1f2b42;--txt:#e8eef7;--mut:#8fa3bf;--gold:#e8b64c;--bid:#2fbf71;--ask:#e5534b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,sans-serif;padding:14px;max-width:980px;margin:auto}
@@ -53,88 +52,33 @@ button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-r
 </div>
 <div class="card">
  <div class="row"><span class="mut">🔥 Liquidation heatmap — 120 days &nbsp;<span style='color:#ff5347'>■ hot (new stops)</span> <span style='color:#35e08a'>■ cold (old stops)</span> &nbsp; dashed line = nearest hot zone</span>
- <span class="tf"><button onclick="fit('liq')">Fit</button></span></div>
- <div class="chartwrap" id="liqWrap"><canvas class="bands" id="liqBands"></canvas><div class="chart" id="liqChart"></div></div>
+</div>
+ <div id="liqVela" style="height:420px"></div>
  <div class="row mut"><span id="liqTop"></span><span id="liqGen"></span></div>
 </div>
 <script src="https://unpkg.com/@luxalgo/vela/dist/vela.global.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=(x,d=2)=>x?x.toFixed(d):'—';
-const chartOpts=h=>({height:h,layout:{background:{color:'transparent'},textColor:'#c7d5ea',fontSize:14},
- grid:{vertLines:{color:'rgba(120,150,190,.12)'},horzLines:{color:'rgba(120,150,190,.12)'}},
- timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#1f2b42'},
- rightPriceScale:{borderColor:'#1f2b42'},
- crosshair:{mode:LightweightCharts.CrosshairMode.Normal,
-  vertLine:{color:'#e8b64c',labelBackgroundColor:'#1c2a42'},
-  horzLine:{color:'#e8b64c',labelBackgroundColor:'#1c2a42'}}});
-function mkChart(id){
- const el=$(id),chart=LightweightCharts.createChart(el,chartOpts(420));
- const series=chart.addCandlestickSeries({upColor:'#2fbf71',downColor:'#e5534b',
-  wickUpColor:'#2fbf71',wickDownColor:'#e5534b',borderVisible:false,
-  priceLineColor:'#e8b64c',lastValueVisible:true});
- new ResizeObserver(()=>chart.applyOptions({width:el.clientWidth})).observe(el);
- return {chart,series,el};
+// Vela native heatmaps: book (beads, green below/red above price) + liquidation (tiles)
+if(window.Vela&&Vela.defineHeatmap){
+ Vela.defineHeatmap({type:'xau.book',title:'Order book',
+  grid:{rows:{step:0.25},maxColumns:2000,bucket:'max'},
+  view:{mark:'beads',opacity:.9,extendLast:true,
+   scale:{min:100,max:1000,transform:'sqrt',
+    palette:['rgba(255,83,71,.15)','#ff5347','#ffd166'],
+    split:{at:'last',below:['rgba(47,224,138,.15)','#2fe08a','#d6ffe9']}}},
+  source:(ctx)=>{window._bookGrid=ctx.grid;
+   if(window._bookCols)ctx.grid.set(window._bookCols);
+   return{stop:()=>{}};}});
+ Vela.defineHeatmap({type:'xau.liq',title:'Liquidation zones',
+  grid:{rows:{step:2},maxColumns:200,bucket:'max'},
+  view:{mark:'tiles',opacity:.85,
+   scale:{min:0.18,max:1,palette:['rgba(20,200,140,.10)','#f5cd46','#ff4030']}},
+  source:(ctx)=>{window._liqGrid=ctx.grid;
+   if(window._liqCols)ctx.grid.set(window._liqCols);
+   return{stop:()=>{}};}});
 }
-const liqC=mkChart('liqChart');
-// TradingView nature: wheel over price numbers (right edge) zooms price, not page
-function priceAxisWheel(wrapId,obj){
- const el=$(wrapId);
- el.addEventListener('wheel',e=>{
-  const r=el.getBoundingClientRect();
-  if(e.clientX<r.right-75)return;          // only over price numbers
-  e.preventDefault();e.stopPropagation();
-  zoomPrice(obj,e.deltaY>0?1.12:0.89);
-  drawLiqBands();
- },{passive:false});
- // touch: drag on price numbers zooms price (page must not scroll)
- const zone=document.createElement('div');zone.className='axiszone';el.appendChild(zone);
- let lastY=null;
- const zoomBy=f=>zoomPrice(obj,f);
- zone.addEventListener('touchstart',e=>{lastY=e.touches[0].clientY;e.preventDefault();},{passive:false});
- zone.addEventListener('touchmove',e=>{
-  e.preventDefault();
-  const y=e.touches[0].clientY;
-  if(lastY!==null)zoomBy(Math.exp((y-lastY)*0.008));
-  lastY=y;
- },{passive:false});
- zone.addEventListener('mousedown',e=>{lastY=e.clientY;
-  const mv=ev=>{zoomBy(Math.exp((ev.clientY-lastY)*0.008));lastY=ev.clientY;};
-  const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);};
-  addEventListener('mousemove',mv);addEventListener('mouseup',up);});
- el.addEventListener('dblclick',e=>{
-  const r=el.getBoundingClientRect();
-  if(e.clientX>=r.right-75){ // reset: center on current price, sensible span
-   const p=obj.series.coordinateToPrice(r.height/2);
-   const mid=p;
-   const span=450;
-   const c=(window._lastMid||mid);
-   if(c){setPriceRange(obj,c-span,c+span);
-   requestAnimationFrame(()=>{drawLiqBands();});}
-  }
- });
-}
-priceAxisWheel('liqWrap',liqC);
-function zoomPrice(obj,f){
- if(!obj.range){ // seed from current visible prices once
-  const el=$('liqWrap'),r=el.getBoundingClientRect();
-  const top=obj.series.coordinateToPrice(0),bot=obj.series.coordinateToPrice(r.height);
-  if(top===null||bot===null)return;
-  obj.range={minValue:bot,maxValue:top};
- }
- const mid=(obj.range.minValue+obj.range.maxValue)/2;
- let half=(obj.range.maxValue-obj.range.minValue)/2*f;
- half=Math.max(20,Math.min(1200,half));
- setPriceRange(obj,mid-half,mid+half);
- requestAnimationFrame(()=>{drawLiqBands();});
-}
-function setPriceRange(obj,lo,hi){
- obj.range=(lo===null)?null:{minValue:lo,maxValue:hi};
- const prov=obj.range?()=>({priceRange:obj.range}):()=>null;
- obj.series.applyOptions({autoscaleInfoProvider:prov});
-}
-function fit(k){liqC.chart.timeScale().fitContent();}
-
 // ---- book panel (Vela) ----
 let vela=null,velaWalls={};
 
@@ -182,12 +126,16 @@ async function tick(){
       if(!q.bids||!q.asks)return;
       const t=Math.floor(q.ts/60000)*60000,m=(q.bids[0][0]+q.asks[0][0])/2;
       const k=mm[t]||(mm[t]={time:t,open:m,high:m,low:m,close:m});
-      k.high=Math.max(k.high,m);k.low=Math.min(k.low,m);k.close=m;});
+      k.high=Math.max(k.high,m);k.low=Math.min(k.low,m);k.close=m;
+      const lv=[];q.bids.concat(q.asks).forEach(l=>lv.push(l[0],l[1]));
+      (window._bookColMap=window._bookColMap||{})[t]={time:t,levels:lv};});
      const all=Object.values(mm).sort((a,b)=>a.time-b.time);
      if(all.length>seed.length)seed=all;
+     window._bookCols=Object.values(window._bookColMap||{}).sort((a,b)=>a.time-b.time);
     }catch(e){}
     window._velaBars=seed;
     vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark'});
+    try{vela.addNativeIndicator('xau.book');}catch(e){}
    })();
   }
   if(vela&&candles.length){
@@ -221,6 +169,8 @@ async function tick(){
   window._lastMid=midN;
   $('control').innerHTML='Who controls now: <span style="color:'+col+'">'+who+'</span><div style="font-size:13px;font-weight:400;color:#8fa3bf">'+why+'</div>';
   const bw=now.bids[now.bids.length-1][0],aw=now.asks[now.asks.length-1][0];
+  if(window._bookGrid){const lv=[];now.bids.concat(now.asks).forEach(l=>lv.push(l[0],l[1]));
+   window._bookGrid.add({time:Math.floor(now.ts/60000)*60000,levels:lv});}
   $('wallBidT').textContent=bw.toFixed(2);$('wallAskT').textContent=aw.toFixed(2);
   if(vela&&vela.drawings){try{
    const mk=(key,price,color)=>{
@@ -233,38 +183,20 @@ async function tick(){
  }catch(e){$('live').className='pill bad';$('live').textContent='offline';}
 }
 
-// ---- liquidation panel ----
-let liqData=null;
-function drawLiqBands(){
- const c=$('liqBands'),wrap=$('liqWrap');
- c.width=wrap.clientWidth;c.height=wrap.clientHeight;
- const x=c.getContext('2d');x.fillStyle='#05080f';x.fillRect(0,0,c.width,c.height);
- if(!liqData)return;
- liqData.bins.filter(b=>b.i>=0.18).forEach(b=>{
-  const py=liqC.series.priceToCoordinate(b.p);
-  const py2=liqC.series.priceToCoordinate(b.p+liqData.bin);
-  if(py===null||py2===null)return;
-  const t=Math.min(1,b.age/60);
-  const r=Math.round(229*(1-t)+20*t),g=Math.round(60*(1-t)+200*t),bl=Math.round(50*(1-t)+140*t);
-  x.fillStyle=`rgba(${r},${g},${bl},${0.06+0.82*Math.pow(b.i,1.4)})`;
-  x.fillRect(0,py2,c.width,Math.max(1.5,py-py2));
- });
-}
-liqC.chart.timeScale().subscribeVisibleLogicalRangeChange(drawLiqBands);
+// ---- liquidation panel (Vela) ----
 async function liq(){
  try{
   const d=await (await fetch('/liquidation.json')).json();
-  liqData=d;
-  liqC.series.setData(d.daily.map(v=>({time:v.d,open:v.o,high:v.h,low:v.l,close:v.c})));
-  liqC.chart.timeScale().fitContent();
+  const bars=d.daily.map(v=>({time:Date.parse(v.d+'T00:00:00Z'),open:v.o,high:v.h,low:v.l,close:v.c}));
+  const lv=[];d.bins.filter(b=>b.i>=0.18).forEach(b=>lv.push(b.p,b.i));
+  window._liqCols=bars.map(b=>({time:b.time,levels:lv}));
+  const lc=new Vela.Vela('#liqVela',{data:bars,timeframe:'1D',theme:'dark'});
+  try{lc.addNativeIndicator('xau.liq');}catch(e){}
   const near=d.bins.filter(b=>Math.abs(b.p-d.price)<160).sort((a,b)=>b.i-a.i).slice(0,3);
-  near.forEach(b=>liqC.series.createPriceLine({price:b.p,color:'#e8b64c',lineWidth:1,
-   lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,title:'liq'}));
   $('liqTop').textContent='Nearest hot clusters: '+near.map(b=>b.p.toFixed(0)).join(' · ');
   $('liqGen').textContent='model '+d.generated.slice(0,10);
-  drawLiqBands();
  }catch(e){$('liqTop').textContent='liquidation model not loaded';}
 }
 tick();setInterval(tick,2000);liq();
-window.addEventListener('resize',drawLiqBands);
+
 </script></body></html>
