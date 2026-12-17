@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -183,6 +183,7 @@ class Recorder:
         self.shadow_done = []     # resolved, last 200
         self.last_shadow = {}     # rule -> ts, cooldown
         self.bunch_hist = []      # (ts, bunch) for shift detection
+        self.last_event = time.time()
         self.out_fh = None
         self.out_day = None
         self.backoff = 5
@@ -286,6 +287,7 @@ class Recorder:
         return d
 
     def on_message(self, client, message):
+        self.last_event = time.time()
         payload = Protobuf.extract(message)
         ptype = message.payloadType
         if ptype == ProtoOAPayloadType.PROTO_OA_APPLICATION_AUTH_RES:
@@ -401,6 +403,21 @@ class Recorder:
         log(f"counts {self.counts} book_levels {len(self.book)}")
         reactor.callLater(300, self.heartbeat)
 
+    def watchdog(self):
+        # cTrader connection can die silently (counts frozen, process alive).
+        # If no message for 180s, tear down and reconnect from scratch.
+        stale = time.time() - self.last_event
+        if stale > 180:
+            log(f"watchdog: no events for {stale:.0f}s, reconnecting")
+            self.last_event = time.time()
+            try:
+                self.client.stopService()
+            except Exception as e:
+                log(f"watchdog stopService error: {e}")
+            self.book.clear()
+            reactor.callLater(5, self.connect)
+        reactor.callLater(60, self.watchdog)
+
 
 
 # --- tiny HTTP: /health and /data/<YYYY-MM-DD>.jsonl.gz (public quotes) ---
@@ -509,6 +526,7 @@ def main():
     rec = Recorder(creds)
     rec.connect()
     reactor.callLater(300, rec.heartbeat)
+    reactor.callLater(60, rec.watchdog)
     start_http(rec)
     reactor.run()
 
