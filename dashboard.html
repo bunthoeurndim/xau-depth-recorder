@@ -25,6 +25,7 @@ td:first-child,th:first-child{text-align:left}
 .chartwrap .chart{position:absolute;inset:0;z-index:1}
 button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:3px 10px;cursor:pointer}
 .tf button.on{background:var(--gold);color:#111}
+.tfb{background:#1a2230;color:#c8d2de;border:1px solid #2a3444;border-radius:8px;padding:6px 14px;font-size:14px}.tfb.on{background:#2fe08a;color:#06281a;font-weight:700}
 </style></head><body>
 <h1>XAU/USD <span>Depth Recorder</span></h1>
 <div class="sub">Pepperstone cTrader demo · read-only · <span id="live" class="pill">live</span> <span id="age" class="mut"></span></div>
@@ -48,6 +49,9 @@ button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-r
 </div>
 <div class="card">
  <div id="control" style="font-size:19px;font-weight:700;padding:2px 0 10px">Who controls now: …</div><div class="row"><span class="mut">📈 Price — last hour &nbsp;<span style='color:#2fe08a'>buyer wall <b id="wallBidT">—</b></span> · <span style='color:#ff5347'>seller wall <b id="wallAskT">—</b></span></span></div>
+ <div class="row" id="tfRow" style="gap:6px;justify-content:flex-start;padding:6px 0">
+ <button class="tfb" data-tf="1">1m</button><button class="tfb" data-tf="5">5m</button>
+ <button class="tfb" data-tf="15">15m</button><button class="tfb" data-tf="60">1H</button></div>
  <div id="velaChart" style="height:420px"></div>
 </div>
 <div class="card">
@@ -133,8 +137,8 @@ async function tick(){
      if(all.length>seed.length)seed=all;
      window._bookCols=Object.values(window._bookColMap||{}).sort((a,b)=>a.time-b.time);
     }catch(e){}
-    window._velaBars=seed;
-    vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark',timezone:'Asia/Phnom_Penh'});
+    window._velaBars=seed;window._bars1m=seed;
+    vela=window._vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark',timezone:'Asia/Phnom_Penh'});
     try{vela.addNativeIndicator('xau.book');}catch(e){}
     try{const t1=seed[seed.length-1].time;vela.setVisibleRange({from:t1-3*3600e3,to:t1+15*60e3});}catch(e){}
    })();
@@ -144,6 +148,7 @@ async function tick(){
    const prev=bars[bars.length-1];
    if(!prev||last.time>prev.time){ // new minute only: append + refresh, keep view
     bars.push(last);window._velaBars=bars;
+    if(window._tf&&window._tf!==1)return;
     if(!window._velaBusy){window._velaBusy=true;
      const vr=vela.getVisibleRange&&vela.getVisibleRange();
      vela.setMarket({data:bars}).then(()=>{if(vr)vela.setVisibleRange(vr);})
@@ -198,6 +203,27 @@ async function liq(){
   $('liqGen').textContent='model '+d.generated.slice(0,10);
  }catch(e){$('liqTop').textContent='liquidation model not loaded';}
 }
+document.querySelectorAll('.tfb').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('.tfb').forEach(x=>x.classList.toggle('on',x===b));
+ const tf=+b.dataset.tf;window._tf=tf;
+ if(!window._vela)return;
+ const agg={},span=tf*60000;
+ (window._bars1m||[]).forEach(k=>{const t=Math.floor(k.time/span)*span;
+  const a=agg[t]||(agg[t]={time:t,open:k.open,high:k.high,low:k.low,close:k.close});
+  a.high=Math.max(a.high,k.high);a.low=Math.min(a.low,k.low);a.close=k.close;});
+ const bars=Object.values(agg).sort((a,b)=>a.time-b.time);
+ window._velaBars=bars;
+ try{window._vela.setMarket({data:bars,timeframe:String(tf)});}catch(e){}
+ if(window._bookGrid&&(window._bookCols||[]).length){
+  const cm={};window._bookCols.forEach(c=>{const t=Math.floor(c.time/span)*span;
+   const m=cm[t]||(cm[t]={});for(let i=0;i<c.levels.length;i+=2)
+    m[c.levels[i]]=Math.max(m[c.levels[i]]||0,c.levels[i+1]);});
+  window._bookGrid.set(Object.entries(cm).map(([t,m])=>({time:+t,
+   levels:Object.entries(m).flatMap(([pr,sz])=>[+pr,sz])})));}
+ const t1=bars.length?bars[bars.length-1].time:Date.now();
+ try{window._vela.setVisibleRange({from:t1-180*span,to:t1+15*span});}catch(e){}
+});
+document.querySelector('.tfb[data-tf="1"]').classList.add('on');
 tick();setInterval(tick,2000);liq();
 
 </script></body></html>
