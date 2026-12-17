@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.5.5"
+VERSION = "1.5.6"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -228,13 +228,13 @@ class Recorder:
             fire("wall_bid", 1, f"wall {bids[-1][0]:.2f} dist {mid-bids[-1][0]:.2f}")
         if asks[-1][0] - mid <= 0.35:
             fire("wall_ask", -1, f"wall {asks[-1][0]:.2f} dist {asks[-1][0]-mid:.2f}")
-        # bunching shift: bunch moved >0.25 in 60s
+        # bunching shift: bunch moved >0.15 in 60s
         old = [b for t, b in self.bunch_hist if 50 <= now - t <= 70]
         if old:
             shift = bunch - sum(old) / len(old)
-            if shift >= 0.25:
+            if shift >= 0.15:
                 fire("bunch_up", 1, f"bunch {bunch:+.2f} shift {shift:+.2f}")
-            elif shift <= -0.25:
+            elif shift <= -0.15:
                 fire("bunch_dn", -1, f"bunch {bunch:+.2f} shift {shift:+.2f}")
 
     # ---------- output ----------
