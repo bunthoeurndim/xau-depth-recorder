@@ -137,7 +137,7 @@ async function tick(){
      if(all.length>seed.length)seed=all;
      window._bookCols=Object.values(window._bookColMap||{}).sort((a,b)=>a.time-b.time);
     }catch(e){}
-    window._bars1m=seed;seed=seed.slice(-180);window._velaBars=seed;
+    window._bars1m=seed;seed=seed.filter(k=>k.time>seed[seed.length-1].time-2*3600e3);window._velaBars=seed;
     vela=window._vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1m',theme:'dark',timezone:'Asia/Phnom_Penh'});
     try{vela.addNativeIndicator('xau.book');}catch(e){}
    })();
@@ -213,7 +213,7 @@ document.querySelectorAll('.tfb').forEach(b=>b.onclick=()=>{
  const bars=Object.values(agg).sort((a,b)=>a.time-b.time);
  window._velaBars=bars;
  try{document.getElementById('velaChart').innerHTML='';
-  window._vela=new Vela.Vela('#velaChart',{data:bars.slice(-180),
+  window._vela=new Vela.Vela('#velaChart',{data:bars.filter(k=>k.time>bars[bars.length-1].time-120*span),
    timeframe:tf===60?'1h':tf+'m',theme:'dark',timezone:'Asia/Phnom_Penh'});
   window._vela.addNativeIndicator('xau.book');}catch(e){}
  if(window._bookGrid&&(window._bookCols||[]).length){
