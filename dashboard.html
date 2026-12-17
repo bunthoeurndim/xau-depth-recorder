@@ -66,15 +66,15 @@ if(window.Vela&&Vela.defineHeatmap){
   grid:{rows:{step:0.25},maxColumns:2000,bucket:'max'},
   view:{mark:'beads',opacity:.9,extendLast:true,
    scale:{min:100,max:1000,transform:'sqrt',
-    palette:['rgba(255,83,71,.15)','#ff5347','#ffd166'],
-    split:{at:'last',below:['rgba(47,224,138,.15)','#2fe08a','#d6ffe9']}}},
+    palette:['rgba(255,83,71,.55)','#ff5347','#ffd166'],
+    split:{at:'last',below:['rgba(47,224,138,.55)','#2fe08a','#d6ffe9']}}},
   source:(ctx)=>{window._bookGrid=ctx.grid;
    if(window._bookCols)ctx.grid.set(window._bookCols);
    return{stop:()=>{}};}});
  Vela.defineHeatmap({type:'xau.liq',title:'Liquidation zones',
   grid:{rows:{step:2},maxColumns:200,bucket:'max'},
   view:{mark:'tiles',opacity:.85,
-   scale:{min:0.18,max:1,palette:['rgba(20,200,140,.10)','#f5cd46','#ff4030']}},
+   scale:{min:0.22,max:0.55,palette:['rgba(20,200,140,.10)','#f5cd46','#ff4030']}},
   source:(ctx)=>{window._liqGrid=ctx.grid;
    if(window._liqCols)ctx.grid.set(window._liqCols);
    return{stop:()=>{}};}});
