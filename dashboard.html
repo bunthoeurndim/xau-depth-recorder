@@ -171,10 +171,36 @@ async function tick(){
   });
   const candles=Object.values(byMin).sort((a,b)=>a.time-b.time)
    .map(c=>({time:c.time*1000,open:c.open,high:c.high,low:c.low,close:c.close}));
-  if(candles.length&&window.Vela){
-   if(!vela){vela=new Vela.Vela('#velaChart',{data:candles,timeframe:'1',theme:'dark'});}
-   else if(!window._velaBusy){window._velaBusy=true;
-    vela.setMarket({data:candles}).finally(()=>window._velaBusy=false);}
+  if(candles.length&&window.Vela&&!vela&&!window._velaSeed){
+   window._velaSeed=true;
+   (async()=>{let seed=candles;
+    try{const day=new Date().toISOString().slice(0,10);
+     const resp=await fetch('/data/depth_XAUUSD_'+day+'.jsonl.gz');
+     const text=await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).text();
+     const mm={};
+     text.trim().split('\n').forEach(line=>{let q;try{q=JSON.parse(line)}catch(e){return}
+      if(!q.bids||!q.asks)return;
+      const t=Math.floor(q.ts/60000)*60000,m=(q.bids[0][0]+q.asks[0][0])/2;
+      const k=mm[t]||(mm[t]={time:t,open:m,high:m,low:m,close:m});
+      k.high=Math.max(k.high,m);k.low=Math.min(k.low,m);k.close=m;});
+     const all=Object.values(mm).sort((a,b)=>a.time-b.time);
+     if(all.length>seed.length)seed=all;
+    }catch(e){}
+    window._velaBars=seed;
+    vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark'});
+   })();
+  }
+  if(vela&&candles.length){
+   const last=candles[candles.length-1],bars=window._velaBars||[];
+   const prev=bars[bars.length-1];
+   if(!prev||last.time>prev.time){ // new minute only: append + refresh, keep view
+    bars.push(last);window._velaBars=bars;
+    if(!window._velaBusy){window._velaBusy=true;
+     const vr=vela.getVisibleRange&&vela.getVisibleRange();
+     vela.setMarket({data:bars}).then(()=>{if(vr)vela.setVisibleRange(vr);})
+      .finally(()=>window._velaBusy=false);}
+   }else if(prev){prev.high=Math.max(prev.high,last.high);
+    prev.low=Math.min(prev.low,last.low);prev.close=last.close;}
   }
   const wb={},wa={};
   d.recent.forEach(s=>{
