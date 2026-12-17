@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.5.8"
+VERSION = "1.5.9"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -439,6 +439,14 @@ def start_http(rec):
                 body = f.read_bytes() if f.exists() else b"dashboard missing"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/vela":
+                f = Path(__file__).resolve().parent / "vela.html"
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
             elif self.path == "/lightweight-charts.js":

@@ -1,0 +1,24 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XAU Depth — Vela prototype</title>
+<style>body{margin:0;background:#0a1626;color:#e8eef7;font-family:system-ui}
+#bar{padding:10px 14px;font-size:15px}#chart{height:78vh}
+a{color:#e8b64c}</style></head><body>
+<div id="bar"><b>XAU/USD — Vela prototype</b> <span id="st">loading…</span>
+ · <a href="/">back to dashboard</a></div>
+<div id="chart"></div>
+<script src="https://unpkg.com/@luxalgo/vela/dist/vela.global.min.js"></script>
+<script>
+async function go(){
+ const d=await (await fetch('/api/book')).json();
+ const mins={};
+ d.recent.forEach(s=>{const m=Math.floor(s.ts/60000)*60000,mid=(s.bids[0][0]+s.asks[0][0])/2;
+  const b=mins[m]||(mins[m]={time:m,open:mid,high:mid,low:mid,close:mid});
+  b.high=Math.max(b.high,mid);b.low=Math.min(b.low,mid);b.close=mid;});
+ const bars=Object.values(mins).sort((a,b)=>a.time-b.time);
+ const chart=new Vela.Vela('#chart',{data:bars,timeframe:'1',theme:'dark'});
+ await chart.ready();
+ document.getElementById('st').textContent=bars.length+' one-minute candles, last '+(bars.length?bars[bars.length-1].close.toFixed(2):'—');
+}
+go().catch(e=>document.getElementById('st').textContent='error: '+e.message);
+</script></body></html>
