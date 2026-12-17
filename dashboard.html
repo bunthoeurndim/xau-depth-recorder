@@ -137,10 +137,9 @@ async function tick(){
      if(all.length>seed.length)seed=all;
      window._bookCols=Object.values(window._bookColMap||{}).sort((a,b)=>a.time-b.time);
     }catch(e){}
-    window._velaBars=seed;window._bars1m=seed;
+    window._bars1m=seed;seed=seed.slice(-180);window._velaBars=seed;
     vela=window._vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark',timezone:'Asia/Phnom_Penh'});
     try{vela.addNativeIndicator('xau.book');}catch(e){}
-    try{const t1=seed[seed.length-1].time;vela.setVisibleRange({from:t1-3*3600e3,to:t1+15*60e3});}catch(e){}
    })();
   }
   if(vela&&candles.length){
@@ -151,7 +150,7 @@ async function tick(){
     if(window._tf&&window._tf!==1)return;
     if(!window._velaBusy){window._velaBusy=true;
      const vr=vela.getVisibleRange&&vela.getVisibleRange();
-     vela.setMarket({data:bars}).then(()=>{if(vr)vela.setVisibleRange(vr);})
+     vela.setMarket({data:bars}).then(()=>{})
       .finally(()=>window._velaBusy=false);}
    }else if(prev){prev.high=Math.max(prev.high,last.high);
     prev.low=Math.min(prev.low,last.low);prev.close=last.close;}
@@ -220,8 +219,6 @@ document.querySelectorAll('.tfb').forEach(b=>b.onclick=()=>{
     m[c.levels[i]]=Math.max(m[c.levels[i]]||0,c.levels[i+1]);});
   window._bookGrid.set(Object.entries(cm).map(([t,m])=>({time:+t,
    levels:Object.entries(m).flatMap(([pr,sz])=>[+pr,sz])})));}
- const t1=bars.length?bars[bars.length-1].time:Date.now();
- try{window._vela.setVisibleRange({from:t1-180*span,to:t1+15*span});}catch(e){}
 });
 document.querySelector('.tfb[data-tf="1"]').classList.add('on');
 tick();setInterval(tick,2000);liq();
