@@ -118,7 +118,7 @@ async function tick(){
    k.high=Math.max(k.high,m);k.low=Math.min(k.low,m);k.close=m;
   });
   const candles=Object.values(byMin).sort((a,b)=>a.time-b.time)
-   .map(c=>({time:c.time*1000,open:c.open,high:c.high,low:c.low,close:c.close}));
+   .map(c=>({time:c.time*1000+7*3600e3,open:c.open,high:c.high,low:c.low,close:c.close}));
   if(candles.length&&window.Vela&&!vela&&!window._velaSeed){
    window._velaSeed=true;
    (async()=>{let seed=candles;
@@ -138,6 +138,8 @@ async function tick(){
      if(all.length>seed.length)seed=all;
      window._bookCols=Object.values(window._bookColMap||{}).sort((a,b)=>a.time-b.time);
     }catch(e){}
+    seed.forEach(k=>k.time+=7*3600e3);
+    (window._bookCols||[]).forEach(c=>c.time+=7*3600e3);
     window._bars1m=seed;const _t1=seed[seed.length-1].time;
     seed=seed.filter(k=>k.time>_t1-2*3600e3);window._velaBars=seed;
     window._bookCols=(window._bookCols||[]).filter(c=>c.time>_t1-2*3600e3);
@@ -178,7 +180,7 @@ async function tick(){
   $('control').innerHTML='Who controls now: <span style="color:'+col+'">'+who+'</span><div style="font-size:13px;font-weight:400;color:#8fa3bf">'+why+'</div>';
   const bw=now.bids[now.bids.length-1][0],aw=now.asks[now.asks.length-1][0];
   if(window._bookGrid){const lv=[];now.bids.concat(now.asks).forEach(l=>lv.push(l[0],l[1]));
-   window._bookGrid.add({time:Math.floor(now.ts/60000)*60000,levels:lv});}
+   window._bookGrid.add({time:Math.floor(now.ts/60000)*60000+7*3600e3,levels:lv});}
   $('wallBidT').textContent=bw.toFixed(2);$('wallAskT').textContent=aw.toFixed(2);
   if(vela&&vela.drawings){try{
    const mk=(key,price,color)=>{
