@@ -48,7 +48,7 @@ button{background:#1c2a42;color:var(--txt);border:1px solid var(--line);border-r
  </div>
 </div>
 <div class="card">
- <div class="row"><span class="mut">📈 Price — last hour &nbsp;<span style='color:#2fe08a'>— buyer wall below</span> <span style='color:#ff5347'>— seller wall above</span></span>
+ <div id="control" style="font-size:19px;font-weight:700;padding:2px 0 10px">Who controls now: …</div><div class="row"><span class="mut">📈 Price — last hour &nbsp;<span style='color:#2fe08a'>— buyer wall below</span> <span style='color:#ff5347'>— seller wall above</span></span>
  <span class="tf"><button onclick="fit('book')">Fit</button></span></div>
  <div class="chartwrap" id="bookWrap"><canvas class="bands" id="bookBands"></canvas><div class="chart" id="bookChart"></div></div>
 </div>
@@ -87,8 +87,7 @@ function priceAxisWheel(wrapId,obj){
   const h=r.height, top=obj.series.coordinateToPrice(0), bot=obj.series.coordinateToPrice(h);
   if(top===null||bot===null)return;
   const mid=(top+bot)/2, half=(top-bot)/2*(e.deltaY>0?1.15:0.87);
-  obj.chart.priceScale('right').applyOptions({autoScale:false});
-  obj.chart.priceScale('right').setVisibleRange({from:mid-half,to:mid+half});
+  setPriceRange(obj,mid-half,mid+half);
   if(obj===book)drawBookBands();else drawLiqBands();
  },{passive:false});
  // touch: drag on price numbers zooms price (page must not scroll)
@@ -99,8 +98,7 @@ function priceAxisWheel(wrapId,obj){
   const top=obj.series.coordinateToPrice(0),bot=obj.series.coordinateToPrice(r.height);
   if(top===null||bot===null)return;
   const mid=(top+bot)/2,half=(top-bot)/2*f;
-  obj.chart.priceScale('right').applyOptions({autoScale:false});
-  obj.chart.priceScale('right').setVisibleRange({from:mid-half,to:mid+half});
+  setPriceRange(obj,mid-half,mid+half);
   if(obj===book)drawBookBands();else drawLiqBands();
  };
  zone.addEventListener('touchstart',e=>{lastY=e.touches[0].clientY;e.preventDefault();},{passive:false});
@@ -116,10 +114,14 @@ function priceAxisWheel(wrapId,obj){
   addEventListener('mousemove',mv);addEventListener('mouseup',up);});
  el.addEventListener('dblclick',e=>{
   const r=el.getBoundingClientRect();
-  if(e.clientX>=r.right-75)obj.chart.priceScale('right').applyOptions({autoScale:true});
+  if(e.clientX>=r.right-75)setPriceRange(obj,null,null);
  });
 }
 priceAxisWheel('bookWrap',book);priceAxisWheel('liqWrap',liqC);
+function setPriceRange(obj,lo,hi){
+ obj.range=(lo===null)?null:{minValue:lo,maxValue:hi};
+ obj.series.applyOptions({autoscaleInfoProvider:obj.range?()=>({priceRange:obj.range}):undefined});
+}
 const wallBid=book.chart.addLineSeries({color:'#2fe08a',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'buyer wall'});
 const wallAsk=book.chart.addLineSeries({color:'#ff5347',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'seller wall'});
 function fit(k){(k==='book'?book:liqC).chart.timeScale().fitContent();}
