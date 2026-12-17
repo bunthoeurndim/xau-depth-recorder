@@ -104,7 +104,11 @@ function priceAxisWheel(wrapId,obj){
   addEventListener('mousemove',mv);addEventListener('mouseup',up);});
  el.addEventListener('dblclick',e=>{
   const r=el.getBoundingClientRect();
-  if(e.clientX>=r.right-75)setPriceRange(obj,null,null);
+  if(e.clientX>=r.right-75){ // reset: center on current price, sensible span
+   const p=obj.series.coordinateToPrice(r.height/2);
+   const mid=(window._lastMid&&obj===book)?window._lastMid:p;
+   if(mid)setPriceRange(obj,mid-2.5,mid+2.5);
+  }
  });
 }
 priceAxisWheel('bookWrap',book);priceAxisWheel('liqWrap',liqC);
@@ -191,6 +195,7 @@ async function tick(){
   if(dPrice>0.8){who='🟢 BUYERS control';why='price pushed up $'+dPrice.toFixed(2)+' in 10 min, sellers backing away';col='#2fe08a';}
   else if(dPrice<-0.8){who='🔴 SELLERS control';why='price pushed down $'+Math.abs(dPrice).toFixed(2)+' in 10 min, buyers backing away';col='#ff5347';}
   else{who='⚖️ Nobody — balanced';why='price moved only $'+Math.abs(dPrice).toFixed(2)+' in 10 min, both sides holding';col='#e8b64c';}
+  window._lastMid=midN;
   $('control').innerHTML='Who controls now: <span style="color:'+col+'">'+who+'</span><div style="font-size:13px;font-weight:400;color:#8fa3bf">'+why+'</div>';
   wallBid.setData(Object.entries(wb).map(([t,v])=>({time:+t,value:v})).sort((a,b)=>a.time-b.time));
   wallAsk.setData(Object.entries(wa).map(([t,v])=>({time:+t,value:v})).sort((a,b)=>a.time-b.time));
