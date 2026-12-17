@@ -109,7 +109,8 @@ function priceAxisWheel(wrapId,obj){
    const mid=(window._lastMid&&obj===book)?window._lastMid:p;
    const span=obj===book?2.5:450;
    const c=(window._lastMid||mid);
-   if(c)setPriceRange(obj,c-span,c+span);
+   if(c){setPriceRange(obj,c-span,c+span);
+   requestAnimationFrame(()=>{if(obj===book)drawBookBands();else drawLiqBands();});}
   }
  });
 }
