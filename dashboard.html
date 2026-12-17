@@ -107,7 +107,9 @@ function priceAxisWheel(wrapId,obj){
   if(e.clientX>=r.right-75){ // reset: center on current price, sensible span
    const p=obj.series.coordinateToPrice(r.height/2);
    const mid=(window._lastMid&&obj===book)?window._lastMid:p;
-   if(mid)setPriceRange(obj,mid-2.5,mid+2.5);
+   const span=obj===book?2.5:450;
+   const c=(window._lastMid||mid);
+   if(c)setPriceRange(obj,c-span,c+span);
   }
  });
 }
@@ -121,9 +123,9 @@ function zoomPrice(obj,f){
  }
  const mid=(obj.range.minValue+obj.range.maxValue)/2;
  let half=(obj.range.maxValue-obj.range.minValue)/2*f;
- half=Math.max(0.3,Math.min(60,half));
+ half=Math.max(obj===book?0.3:20,Math.min(obj===book?60:1200,half));
  setPriceRange(obj,mid-half,mid+half);
- if(obj===book)drawBookBands();else drawLiqBands();
+ requestAnimationFrame(()=>{if(obj===book)drawBookBands();else drawLiqBands();});
 }
 function setPriceRange(obj,lo,hi){
  obj.range=(lo===null)?null:{minValue:lo,maxValue:hi};
