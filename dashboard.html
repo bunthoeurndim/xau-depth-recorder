@@ -142,7 +142,7 @@ async function tick(){
     seed=seed.filter(k=>k.time>_t1-2*3600e3);window._velaBars=seed;
     window._bookCols=(window._bookCols||[]).filter(c=>c.time>_t1-2*3600e3);
     vela=window._vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1m',theme:'dark',timezone:'Asia/Phnom_Penh'});
-    try{vela.addNativeIndicator('xau.book');}catch(e){}
+    try{vela.addNativeIndicator('xau.book');}catch(e){} try{vela.setTimezone&&vela.setTimezone('Asia/Phnom_Penh');}catch(e){}
    })();
   }
   if(vela&&candles.length){
