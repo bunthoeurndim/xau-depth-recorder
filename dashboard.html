@@ -124,7 +124,8 @@ async function tick(){
    (async()=>{let seed=candles;
     try{const day=new Date().toISOString().slice(0,10);
      const resp=await fetch('/data/depth_XAUUSD_'+day+'.jsonl.gz');
-     const text=await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).text();
+     let text;try{text=await new Response(resp.clone().body.pipeThrough(new DecompressionStream('gzip'))).text();}
+     catch(e){text=await resp.text();}
      const mm={};
      text.trim().split('\n').forEach(line=>{let q;try{q=JSON.parse(line)}catch(e){return}
       if(!q.bids||!q.asks)return;
