@@ -10,9 +10,12 @@ a{color:#e8b64c}</style></head><body>
 <script src="https://unpkg.com/@luxalgo/vela/dist/vela.global.min.js"></script>
 <script>
 async function go(){
- const d=await (await fetch('/api/book')).json();
+ const day=new Date().toISOString().slice(0,10);
+ const resp=await fetch('/data/depth_XAUUSD_'+day+'.jsonl.gz');
+ const text=await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).text();
  const mins={};
- d.recent.forEach(s=>{const m=Math.floor(s.ts/60000)*60000,mid=(s.bids[0][0]+s.asks[0][0])/2;
+ text.trim().split('\n').forEach(line=>{let s;try{s=JSON.parse(line)}catch(e){return}
+  if(!s.bids||!s.asks)return;const m=Math.floor(s.ts/60000)*60000,mid=(s.bids[0][0]+s.asks[0][0])/2;
   const b=mins[m]||(mins[m]={time:m,open:mid,high:mid,low:mid,close:mid});
   b.high=Math.max(b.high,mid);b.low=Math.min(b.low,mid);b.close=mid;});
  const bars=Object.values(mins).sort((a,b)=>a.time-b.time);
