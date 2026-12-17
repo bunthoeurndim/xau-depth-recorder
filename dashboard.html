@@ -134,8 +134,9 @@ async function tick(){
      window._bookCols=Object.values(window._bookColMap||{}).sort((a,b)=>a.time-b.time);
     }catch(e){}
     window._velaBars=seed;
-    vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark'});
+    vela=new Vela.Vela('#velaChart',{data:seed,timeframe:'1',theme:'dark',timezone:'Asia/Phnom_Penh'});
     try{vela.addNativeIndicator('xau.book');}catch(e){}
+    try{const t1=seed[seed.length-1].time;vela.setVisibleRange({from:t1-3*3600e3,to:t1+15*60e3});}catch(e){}
    })();
   }
   if(vela&&candles.length){
@@ -190,7 +191,7 @@ async function liq(){
   const bars=d.daily.map(v=>({time:Date.parse(v.d+'T00:00:00Z'),open:v.o,high:v.h,low:v.l,close:v.c}));
   const lv=[];d.bins.filter(b=>b.i>=0.18).forEach(b=>lv.push(b.p,b.i));
   window._liqCols=bars.map(b=>({time:b.time,levels:lv}));
-  const lc=new Vela.Vela('#liqVela',{data:bars,timeframe:'1D',theme:'dark'});
+  const lc=new Vela.Vela('#liqVela',{data:bars,timeframe:'1D',theme:'dark',timezone:'Asia/Phnom_Penh'});
   try{lc.addNativeIndicator('xau.liq');}catch(e){}
   const near=d.bins.filter(b=>Math.abs(b.p-d.price)<160).sort((a,b)=>b.i-a.i).slice(0,3);
   $('liqTop').textContent='Nearest hot clusters: '+near.map(b=>b.p.toFixed(0)).join(' · ');
