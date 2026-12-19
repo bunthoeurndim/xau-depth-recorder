@@ -35,7 +35,7 @@ DATA_DIR = _data_dir()
 CRED_PATH = DATA_DIR / ".credentials_ctrader"
 OUT_DIR = DATA_DIR / "depth"
 EXPECTED_DEMO_LOGIN = 5388428
-VERSION = "1.7.13"
+VERSION = "1.7.14"
 SYMBOL = "XAUUSD"
 SNAPSHOT_MIN_INTERVAL = 0.1  # seconds between depth snapshots
 
@@ -288,6 +288,7 @@ class Recorder:
 
     def on_message(self, client, message):
         self.last_event = time.time()
+        self.wd_fails = 0
         payload = Protobuf.extract(message)
         ptype = message.payloadType
         if ptype == ProtoOAPayloadType.PROTO_OA_APPLICATION_AUTH_RES:
@@ -408,6 +409,12 @@ class Recorder:
         # If no message for 180s, tear down and reconnect from scratch.
         stale = time.time() - self.last_event
         if stale > 180:
+            self.wd_fails = getattr(self, "wd_fails", 0) + 1
+            now = datetime.now(timezone.utc)
+            market_open = now.weekday() < 4 or (now.weekday() == 4 and now.hour < 21) or (now.weekday() == 6 and now.hour >= 21)
+            if self.wd_fails >= 3 and market_open:
+                log("watchdog: 3 reconnects failed, exiting for container restart")
+                os._exit(1)
             log(f"watchdog: no events for {stale:.0f}s, reconnecting")
             self.last_event = time.time()
             try:
